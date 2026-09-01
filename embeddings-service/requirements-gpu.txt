@@ -1,0 +1,25 @@
+# Caminho OPCIONAL e experimental, não usado pelo Docker/CI: acelerar o
+# microserviço via GPU AMD no Windows, através de torch-directml (uma API
+# do Windows — não corre dentro de um container Linux). Ver README,
+# secção "Descobertas reais depois de ingerir as 109.930 leis completas",
+# para o porquê de isto ter sido testado e revertido nesta máquina (o
+# driver da GPU suspendeu o próprio dispositivo sob carga real).
+#
+# Requer um venv PRÓPRIO, separado do requirements.txt normal — torch-directml
+# obriga a descer o PyTorch para 2.4.1, e o sentence-transformers/transformers
+# mais recentes (requirements.txt) exigem PyTorch >= 2.5:
+#
+#   python -m venv .venv-gpu
+#   .venv-gpu/Scripts/pip install -r requirements-gpu.txt
+#   EMBEDDINGS_DEVICE=directml:1 .venv-gpu/Scripts/python -m uvicorn app.main:app --port 8001
+#
+# "directml:1" é o índice da GPU discreta nesta máquina (0 costuma ser a
+# gráfica integrada) — confirmar com:
+#   .venv-gpu/Scripts/python -c "import torch_directml as d; [print(i, d.device_name(i)) for i in range(d.device_count())]"
+
+torch-directml==0.2.5.dev240914
+sentence-transformers==3.3.1
+transformers<4.50
+fastapi==0.141.1
+uvicorn[standard]==0.52.4
+pydantic==2.13.4

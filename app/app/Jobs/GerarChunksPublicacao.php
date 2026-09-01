@@ -32,13 +32,27 @@ class GerarChunksPublicacao implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    // Tem de bater certo com MAX_BATCH_SIZE em embeddings-service/app/main.py
-    // — diplomas muito longos (códigos) podem ter mais chunks do que isto
-    // (o Código da Estrada, por exemplo, teve 53), por isso os chunks de UMA
-    // publicação podem precisar de vários pedidos em lote, não só um.
-    private const TAMANHO_LOTE = 64;
+    // Igual ou menor que MAX_BATCH_SIZE em embeddings-service/app/main.py
+    // (64) — mas medido a sério contra o backfill real e reduzido para 16:
+    // ao priorizar as leis mais longas primeiro (ver
+    // GerarChunksPendentes), vários workers acabam a processar diplomas
+    // gigantes ao mesmo tempo, e um único lote de 64 textos grandes chegou
+    // a demorar 497s — um pedido dessa dimensão monopoliza um dos poucos
+    // processos do microserviço durante minutos. Lotes mais pequenos
+    // custam mais pedidos HTTP no total, mas mantêm cada um responsivo,
+    // em vez de um worker preso a um único pedido gigante enquanto os
+    // outros ficam parados.
+    private const TAMANHO_LOTE = 16;
 
     public int $tries = 3;
+
+    // Bug real: sem isto, o worker usava o timeout por omissão (60s) — ao
+    // reordenar legislacao:gerar-chunks-pendentes para processar as leis
+    // MAIS LONGAS primeiro, são exatamente essas (várias dezenas de chunks,
+    // vários lotes, microserviço já perto do limite de CPU) que ultrapassam
+    // 60s, e 26 caíram em failed_jobs antes de isto ser corrigido. 900s dá
+    // margem folgada mesmo para um diploma com centenas de chunks.
+    public int $timeout = 900;
 
     public function __construct(public readonly int $publicacaoId) {}
 

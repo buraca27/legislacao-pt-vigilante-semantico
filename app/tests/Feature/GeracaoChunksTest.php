@@ -69,17 +69,21 @@ test('lei longa fica em vários chunks, todos pedidos num único lote', function
     expect(count($chunks))->toBeGreaterThan(1);
     expect($chunks->pluck('ordem')->all())->toBe(range(0, count($chunks) - 1));
 
-    // Menos de 64 chunks (o limite de lote) -> um único pedido HTTP, não um
-    // pedido por chunk. É este o ganho de performance do batch.
+    // Menos de 16 chunks (o tamanho do lote) -> um único pedido HTTP, não
+    // um pedido por chunk. É este o ganho de performance do batch.
     Http::assertSentCount(1);
 });
 
-test('lei muito longa (mais de 64 chunks) é pedida em vários lotes', function () {
+test('lei muito longa (mais de 16 chunks) é pedida em vários lotes', function () {
     fakeEmbedBatch();
 
-    // 70 parágrafos que não cabem juntos no limite de 2500 chars do
-    // TextChunker -> 70 chunks -> 2 lotes (64 + 6).
-    $paragrafos = array_fill(0, 70, str_repeat('x', 2400));
+    // 20 parágrafos que não cabem juntos no limite de 2500 chars do
+    // TextChunker -> 20 chunks -> 2 lotes (16 + 4). Lote pequeno de
+    // propósito (ver comentário em GerarChunksPublicacao::TAMANHO_LOTE) —
+    // um lote de 64 textos grandes chegou a demorar 497s contra o
+    // microserviço real quando vários workers processavam diplomas
+    // gigantes ao mesmo tempo.
+    $paragrafos = array_fill(0, 20, str_repeat('x', 2400));
     $publicacao = criarPublicacaoProcessada([
         'texto_completo' => implode("\n\n", $paragrafos),
     ]);
@@ -91,8 +95,8 @@ test('lei muito longa (mais de 64 chunks) é pedida em vários lotes', function 
 
     $chunks = PublicacaoChunk::where('publicacao_id', $publicacao->id)->orderBy('ordem')->get();
 
-    expect($chunks)->toHaveCount(70);
-    expect($chunks->pluck('ordem')->all())->toBe(range(0, 69));
+    expect($chunks)->toHaveCount(20);
+    expect($chunks->pluck('ordem')->all())->toBe(range(0, 19));
     Http::assertSentCount(2);
 });
 
@@ -117,16 +121,16 @@ test('publicação já com chunks não é reprocessada (job duplicado é inofens
 });
 
 test('falha do microserviço a meio (no 2.º lote) não deixa chunks parciais para trás', function () {
-    // Primeiro lote (64 chunks, o tamanho máximo de lote) ok, segundo lote
-    // (6 chunks) falha — sem transação, ficariam 64 chunks órfãos sem os
-    // restantes 6. fakeSequence() só aceita corpos estáticos (não uma
+    // Primeiro lote (16 chunks, o tamanho do lote) ok, segundo lote (4
+    // chunks) falha — sem transação, ficariam 16 chunks órfãos sem os
+    // restantes 4. fakeSequence() só aceita corpos estáticos (não uma
     // closure como Http::fake()), por isso o tamanho do 1.º lote está
-    // fixo em 64 — tem de bater certo com GerarChunksPublicacao::TAMANHO_LOTE.
+    // fixo em 16 — tem de bater certo com GerarChunksPublicacao::TAMANHO_LOTE.
     Http::fakeSequence()
-        ->push(['embeddings' => array_fill(0, 64, array_fill(0, 768, 0.01))], 200)
+        ->push(['embeddings' => array_fill(0, 16, array_fill(0, 768, 0.01))], 200)
         ->push(null, 503);
 
-    $paragrafos = array_fill(0, 70, str_repeat('x', 2400));
+    $paragrafos = array_fill(0, 20, str_repeat('x', 2400));
     $publicacao = criarPublicacaoProcessada([
         'texto_completo' => implode("\n\n", $paragrafos),
     ]);
@@ -167,6 +171,13 @@ test('EmbeddingsClient::embedBatch rejeita resposta com número de embeddings di
 
     expect(fn () => app(EmbeddingsClient::class)->embedBatch(['a', 'b'], 'passage'))
         ->toThrow(EmbeddingsServiceException::class);
+});
+
+test('o job tem um timeout generoso, não o default de 60s do worker', function () {
+    // Bug real: o default de 60s fazia as leis mais longas (que
+    // legislacao:gerar-chunks-pendentes agora processa primeiro) falharem
+    // por timeout antes de terminar todos os lotes.
+    expect((new GerarChunksPublicacao(1))->timeout)->toBeGreaterThanOrEqual(900);
 });
 
 test('comando de sweep despacha só publicações processadas sem nenhum chunk', function () {

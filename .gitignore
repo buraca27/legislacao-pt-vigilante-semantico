@@ -2,6 +2,13 @@
 .vscode/
 .idea/
 
+# Override específico desta máquina (ex.: redirecionar EMBEDDINGS_SERVICE_URL
+# para um serviço nativo com aceleração por GPU via DirectML — ver README).
+# `docker compose` funde este ficheiro com o docker-compose.yml automaticamente
+# quando existe; sem ele, o stack usa sempre o serviço embeddings do Docker
+# (CPU), que é o caminho reprodutível para quem clonar este repositório.
+docker-compose.override.yml
+
 # Repositório legalize-pt clonado localmente fora do Docker (quando se
 # corre `php artisan legislacao:ingerir` diretamente no host).
 /app/storage/app/legalize-pt/

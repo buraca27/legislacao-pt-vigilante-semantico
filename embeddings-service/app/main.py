@@ -17,6 +17,7 @@ degrada-se de forma mensurável, segundo os próprios autores do modelo.
 """
 
 import logging
+import os
 import time
 from contextlib import asynccontextmanager
 from typing import Literal
@@ -37,7 +38,29 @@ MAX_CHARS = 20_000  # limite defensivo: publicações completas podem ser longas
 # um único pedido bloqueado tempo demais nem o payload demasiado grande.
 MAX_BATCH_SIZE = 64
 
-_model_holder: dict = {"model": None, "load_error": None}
+_model_holder: dict = {"model": None, "load_error": None, "device": None}
+
+
+def _resolve_device():
+    """Lê EMBEDDINGS_DEVICE do ambiente — "cpu" por omissão (o caminho
+    testado e usado dentro do Docker/CI). "directml:N" usa a GPU N via
+    torch-directml, um caminho extra, opcional e só para correr fora do
+    Docker no Windows (DirectML é uma API do Windows; não é viável dentro
+    de um container Linux). Medido a sério contra o mesmo lote de 16
+    textos: CPU 3547ms vs. GPU (AMD RX 9070 XT via DirectML) 1625ms — mais
+    rápido, e sobretudo liberta os núcleos de CPU para os workers da fila
+    em vez de competirem com o próprio microserviço (ver README).
+    """
+    device_setting = os.environ.get("EMBEDDINGS_DEVICE", "cpu")
+
+    if device_setting.startswith("directml"):
+        import torch_directml
+
+        indice = int(device_setting.split(":")[1]) if ":" in device_setting else 0
+
+        return torch_directml.device(indice)
+
+    return device_setting
 
 
 def _load_model() -> None:
@@ -51,10 +74,12 @@ def _load_model() -> None:
     try:
         from sentence_transformers import SentenceTransformer
 
+        device = _resolve_device()
         started = time.monotonic()
-        _model_holder["model"] = SentenceTransformer(MODEL_NAME)
+        _model_holder["model"] = SentenceTransformer(MODEL_NAME, device=device)
+        _model_holder["device"] = str(device)
         elapsed = time.monotonic() - started
-        logger.info("Modelo %s carregado em %.2fs", MODEL_NAME, elapsed)
+        logger.info("Modelo %s carregado em %.2fs (device=%s)", MODEL_NAME, elapsed, device)
     except Exception as exc:  # noqa: BLE001 - queremos capturar qualquer falha de carregamento
         _model_holder["load_error"] = str(exc)
         logger.error("Falha ao carregar o modelo %s: %s", MODEL_NAME, exc)
@@ -119,6 +144,7 @@ class HealthResponse(BaseModel):
     status: Literal["ok", "degraded"]
     model_loaded: bool
     model_name: str
+    device: str | None = None
     load_error: str | None = None
 
 
@@ -129,6 +155,7 @@ def health() -> HealthResponse:
         status="ok" if model_loaded else "degraded",
         model_loaded=model_loaded,
         model_name=MODEL_NAME,
+        device=_model_holder["device"],
         load_error=_model_holder["load_error"],
     )
 
