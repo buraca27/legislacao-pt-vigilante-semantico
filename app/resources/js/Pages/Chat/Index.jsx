@@ -46,6 +46,19 @@ export default function Index() {
     const [aEnviar, setAEnviar] = useState(false);
     const [erro, setErro] = useState(null);
     const fimRef = useRef(null);
+    const listaRef = useRef(null);
+    // Segue o fundo automaticamente só enquanto o utilizador já lá está — a
+    // resposta chega token a token (streaming real, confirmado ~20ms entre
+    // eventos) e sem isto o scroll para o fundo disparava a cada token,
+    // impossibilitando fazer scroll para cima a meio de uma resposta.
+    const estaNoFundoRef = useRef(true);
+
+    const aoFazerScroll = () => {
+        const el = listaRef.current;
+        if (!el) return;
+        estaNoFundoRef.current =
+            el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    };
 
     const atualizarUltimaMensagem = (atualizar) => {
         setMensagens((m) => {
@@ -53,7 +66,9 @@ export default function Index() {
             copia[copia.length - 1] = atualizar(copia[copia.length - 1]);
             return copia;
         });
-        setTimeout(() => fimRef.current?.scrollIntoView({ behavior: 'smooth' }), 30);
+        if (estaNoFundoRef.current) {
+            setTimeout(() => fimRef.current?.scrollIntoView({ behavior: 'smooth' }), 30);
+        }
     };
 
     const enviar = async (e) => {
@@ -61,11 +76,15 @@ export default function Index() {
         if (pergunta.trim().length < 5 || aEnviar) return;
 
         const perguntaAtual = pergunta.trim();
+        // Uma pergunta nova do próprio utilizador desce sempre para o fundo,
+        // independentemente de onde estava o scroll antes.
+        estaNoFundoRef.current = true;
         setMensagens((m) => [
             ...m,
             { autor: 'utilizador', texto: perguntaAtual },
             { autor: 'assistente', texto: '', raciocinio: '', fontes: [], aEscrever: true },
         ]);
+        setTimeout(() => fimRef.current?.scrollIntoView({ behavior: 'smooth' }), 30);
         setPergunta('');
         setErro(null);
         setAEnviar(true);
@@ -138,7 +157,11 @@ export default function Index() {
                             </p>
                         </div>
 
-                        <div className="max-h-[28rem] space-y-4 overflow-y-auto p-6">
+                        <div
+                            ref={listaRef}
+                            onScroll={aoFazerScroll}
+                            className="max-h-[28rem] space-y-4 overflow-y-auto p-6"
+                        >
                             {mensagens.length === 0 && (
                                 <p className="text-sm text-gray-400">
                                     ex.: "O que regula a atividade de TVDE em
