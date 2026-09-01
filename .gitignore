@@ -1,0 +1,12 @@
+# Ambientes locais / IDE
+.vscode/
+.idea/
+
+# Repositório legalize-pt clonado localmente fora do Docker (quando se
+# corre `php artisan legislacao:ingerir` diretamente no host).
+/app/storage/app/legalize-pt/
+
+# Ambiente virtual Python e caches (embeddings-service/.gitignore trata
+# disto localmente — ver esse ficheiro, já que um padrão com barra a meio
+# aqui só apanharia a pasta de topo, não app/__pycache__ nem
+# tests/__pycache__ dentro dela).

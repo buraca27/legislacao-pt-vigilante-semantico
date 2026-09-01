@@ -1,0 +1,133 @@
+name: legislacao-pt-watcher
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: docker/php/Dockerfile
+    volumes:
+      - ./app/storage:/var/www/html/storage
+      - legalize_pt_repo:/data/legalize-pt
+      # Volume nomeado vazio sobre o /public da imagem: o Docker copia o
+      # conteúdo da imagem (index.php + o public/build já compilado pelo
+      # stage `frontend` do Dockerfile) para o volume no primeiro arranque.
+      # O nginx monta este MESMO volume (leitura) — garante que serve
+      # exatamente os ficheiros compilados nesta imagem, nunca uma cópia
+      # divergente do host.
+      - app_public:/var/www/html/public
+    environment: &app-container-env
+      DB_HOST: postgres
+      DB_PORT: 5432
+      MAIL_HOST: mailpit
+      MAIL_PORT: 1025
+      EMBEDDINGS_SERVICE_URL: http://embeddings:8000
+      OLLAMA_URL: http://ollama:11434
+      LEGALIZE_PT_REPO_PATH: /data/legalize-pt
+      # host.docker.internal, não localhost: dentro do container "localhost"
+      # é o próprio container. O .env (pensado para artisan correr fora do
+      # Docker) tem CHAT_LLM_URL=http://localhost:1234/v1 — sem este
+      # override explícito, a app tentava ligar-se a si própria na porta
+      # 1234 em vez de ao LM Studio a correr no host Windows.
+      CHAT_LLM_URL: http://host.docker.internal:1234/v1
+    env_file:
+      - ./app/.env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [legislacao]
+
+  nginx:
+    image: nginx:1.27-alpine
+    ports:
+      - "8080:80"
+    volumes:
+      - app_public:/var/www/html/public:ro
+      - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - app
+    networks: [legislacao]
+
+  queue:
+    build:
+      context: .
+      dockerfile: docker/php/Dockerfile
+    command: php artisan queue:work --tries=3 --backoff=30 --max-time=3600
+    volumes:
+      - ./app/storage:/var/www/html/storage
+      - legalize_pt_repo:/data/legalize-pt
+    environment: *app-container-env
+    env_file:
+      - ./app/.env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [legislacao]
+    restart: unless-stopped
+
+  scheduler:
+    build:
+      context: .
+      dockerfile: docker/php/Dockerfile
+    command: php artisan schedule:work
+    volumes:
+      - ./app/storage:/var/www/html/storage
+      - legalize_pt_repo:/data/legalize-pt
+    environment: *app-container-env
+    env_file:
+      - ./app/.env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [legislacao]
+    restart: unless-stopped
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: legislacao_pt
+      POSTGRES_USER: legislacao
+      POSTGRES_PASSWORD: legislacao
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "55432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U legislacao -d legislacao_pt"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks: [legislacao]
+
+  embeddings:
+    build:
+      context: ./embeddings-service
+    volumes:
+      - hf_cache:/srv/.cache/huggingface
+    ports:
+      - "8000:8000"
+    networks: [legislacao]
+
+  ollama:
+    image: ollama/ollama:latest
+    volumes:
+      - ollama_data:/root/.ollama
+    ports:
+      - "11434:11434"
+    networks: [legislacao]
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "8025:8025" # UI web para inspecionar emails recebidos
+      - "1025:1025" # SMTP
+    networks: [legislacao]
+
+networks:
+  legislacao:
+
+volumes:
+  pgdata:
+  hf_cache:
+  ollama_data:
+  legalize_pt_repo:
+  app_public:

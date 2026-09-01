@@ -1,0 +1,210 @@
+# Legislação PT: Vigilante Semântico
+
+Monitoriza o Diário da República português e envia alertas por **relevância semântica** — não por palavra-chave — quando uma publicação nova é relevante para um interesse que descreveste em texto livre.
+
+## O problema que isto resolve
+
+Os alertas oficiais do Diário da República são baseados em correspondência textual simples e geram muitos falsos positivos: subscrever "transporte" devolve tudo desde regulamentos ferroviários a portarias sobre TVDE, sem distinguir se o texto é *sobre* o que interessa ou só *menciona* a palavra de passagem. Também não existe, em Portugal, uma consolidação automática pública do histórico de alterações de uma lei ao longo do tempo — uma funcionalidade que outros catálogos legislativos europeus já oferecem.
+
+Este projeto ataca os dois problemas: descreves o teu interesse numa frase ("regulação da atividade de TVDE e plataformas eletrónicas de mobilidade", por exemplo) e o sistema compara o **significado** desse texto com o de cada publicação nova, usando embeddings semânticos e não regras de palavra-chave; e mantém, para cada lei, uma vista de diff das alterações que forem sendo detetadas a partir do momento em que o sistema começa a acompanhá-la.
+
+## Crédito
+
+A ingestão de legislação **não é reconstruída a partir da API oficial da DRE**. Este projeto consome o repositório open-source [`legalize-dev/legalize-pt`](https://github.com/legalize-dev/legalize-pt) (dados em domínio público, pipeline de recolha MIT), que já versiona a legislação portuguesa da Série I como um repositório Git — cada lei é um ficheiro Markdown, cada reforma é (idealmente) um commit datado da publicação oficial. Sem esse trabalho, ingerir e versionar décadas de Diário da República a partir do zero não seria realista dentro do âmbito deste projeto.
+
+## Extra: assistente de perguntas sobre legislação (fora do âmbito F1-F9)
+
+Além das 9 features da especificação original, existe um assistente de chat em `/assistente`: pergunta em linguagem natural, o sistema recupera as publicações já ingeridas mais próximas semanticamente da pergunta (mesmo mecanismo pgvector do F4) e pede a um LLM para responder com base *só* nesses excertos, citando a fonte. Se nada estiver próximo o suficiente, diz que não sabe em vez de inventar — nunca chama o LLM sem contexto real por trás.
+
+Ao contrário da F5 (que fala com a API nativa do Ollama, fixada pela spec), este assistente fala com qualquer servidor de API compatível com OpenAI (`app/Services/Llm/OpenAiCompatibleClient.php`) — testado e verificado a sério com um LM Studio local (`qwen/qwen3.5-9b`), mas funciona igualmente com o próprio Ollama através do endpoint `/v1/chat/completions` que ele também expõe. Configurável via `CHAT_LLM_URL`/`CHAT_LLM_MODEL`.
+
+**Descoberta real ao verificar isto manualmente**: o threshold inicial (0.3) não filtrava nada — uma pergunta completamente sem relação ("receita do pastel de nata") obteve 72,79% de similaridade de cosseno contra uma lei sobre TVDE, porque o "chão" de similaridade do `multilingual-e5-base` para pares de textos não relacionados anda pelos 0.70-0.75, não perto de 0. Corrigido para 0.8 com base nesta observação (ver comentário em `config/legislacao.php`). Isto é só 2 pontos de dados, não uma calibração rigorosa — e levanta uma dúvida legítima sobre se o `threshold_similaridade` por omissão dos perfis de interesse (F3/F4, também 0.75) está bem calibrado para produção; ficou como está porque mudá-lo sem mais dados seria trocar um número não verificado por outro.
+
+**Porque é que uma pergunta relevante nunca chega a 100% de similaridade (e isso não é bug)**: o `multilingual-e5-base` usa prefixos diferentes de propósito — `"query: "` para a pergunta, `"passage: "` para o texto da lei — para otimizar pesquisa assimétrica (pergunta vs. documento, não pergunta vs. pergunta). Isto por si só já limita o "teto" alcançável:
+
+| Comparação | Similaridade medida |
+|---|---|
+| Mesmo texto, mesmo prefixo, duas chamadas separadas | 100,00% (confirma que o pipeline é determinístico) |
+| Mesmo texto, prefixos diferentes (`query:` vs. `passage:`) | 86,82% — este é o teto real de um match "perfeito" |
+| Pergunta real em linguagem natural vs. a lei que lhe responde | 83,96%–87,6% |
+
+Ou seja, as perguntas reais testadas chegam muito perto do teto teoricamente alcançável dado este desenho — 100% nunca vai acontecer para uma pergunta genuína, porque uma pergunta e uma norma jurídica nunca são o mesmo texto.
+
+**Duas descobertas reais depois de ingerir as 109.930 leis completas**:
+
+- **Timeouts demasiado curtos para um modelo "thinking".** O primeiro teste com a base completa (8 fontes em vez de 1) excedeu os 60s configurados em três sítios ao mesmo tempo: o timeout do `OpenAiCompatibleClient`, e o `fastcgi_read_timeout` do nginx (default de 60s, nunca tinha sido definido explicitamente). Um teste isolado mostrou que o modelo carregado no LM Studio (Qwen3.5, um modelo de raciocínio) gasta ~10s só a "pensar" antes de responder "ok" a um prompt trivial — com o contexto completo do RAG, isso ultrapassa facilmente 60s. Corrigido: `CHAT_LLM_TIMEOUT=180` e `fastcgi_read_timeout 200s` (ver `docker/nginx/default.conf`).
+- **O corte de contexto por fonte (1200 caracteres) pode esconder a resposta específica mesmo quando a lei certa é encontrada.** Numa pergunta real sobre a duração da licença de paternidade, o sistema encontrou corretamente leis sobre parentalidade (85-88% de similaridade — Lei n.º 17/95, Lei n.º 18/98, Lei n.º 120/2015), mas o número exato de dias não estava dentro dos primeiros 1200 caracteres de nenhuma delas. O LLM, corretamente instruído a não inventar, respondeu que não conseguia confirmar o valor — o comportamento certo (nenhuma alucinação), mas revela que aumentar o corte por fonte (à custa de mais tokens de contexto e mais tempo de resposta) melhoraria a cobertura para perguntas sobre detalhes específicos enterrados no meio de diplomas longos. Ficou como está (1200 chars, ver `LegislacaoChatService::construirMensagens()`); não foi ajustado por não haver ainda dados suficientes sobre qual o corte ideal.
+
+## Arquitetura
+
+```
+[legalize-pt (GitHub)] --git fetch/reset (diário)--> [checkout local, volume Docker]
+        |
+        v
+[legislacao:ingerir — F1]  parseia frontmatter YAML + corpo Markdown de cada
+        |                  ficheiro alterado; upsert em `publicacoes` por eli_id;
+        |                  regista alterações em `historico_alteracoes`
+        v
+[despacha job de embedding — F2] --POST /embed--> [microserviço FastAPI
+        |                                           (sentence-transformers,
+        v                                            multilingual-e5-base)]
+[vetor de 768 dimensões guardado em `publicacoes.embedding` (pgvector)]
+        |
+        v  (job agendado: legislacao:notificar-perfis — F4)
+[para cada perfil ativo: nearestNeighbors() via pgvector contra publicações
+ processadas nas últimas 24h; filtra por threshold do próprio perfil]
+        |
+        v  (F5, nunca bloqueia se falhar)
+[Ollama local gera 1 frase de explicação da relevância]
+        |
+        v  (F6, falha de envio fica registada, não trava o job)
+[email via Laravel Mail + registo em `notificacoes_enviadas`,
+ UNIQUE(perfil_interesse_id, publicacao_id) impede duplicados]
+```
+
+Componente separado: a vista de consolidação/diff (F7) usa `historico_alteracoes` (texto antigo vs. novo de cada alteração detetada) e a biblioteca [`jfcherng/php-diff`](https://github.com/jfcherng/php-diff) para o algoritmo de diff — não é reimplementado aqui, só a apresentação (componente React `DiffView`) é própria.
+
+## Stack
+
+| Camada | Tecnologia |
+|---|---|
+| Backend | Laravel 13, PHP 8.3+ (ver nota sobre a versão abaixo) |
+| Frontend | React 18 + Inertia.js + Tailwind CSS |
+| Base de dados | PostgreSQL 16 + `pgvector` |
+| Embeddings | Python + FastAPI + `sentence-transformers` (`intfloat/multilingual-e5-base`), local, CPU, sem chamadas pagas |
+| Explicação em linguagem natural | Ollama local (`mistral:7b` por omissão) |
+| Filas/scheduler | Laravel Queue (driver `database`) + Laravel Scheduler |
+| Testes | Pest (PHP), pytest (Python), Playwright (E2E) |
+| CI | GitHub Actions |
+| Containers | Docker Compose |
+
+### Nota sobre a versão do Laravel
+
+A especificação original deste projeto fixava **Laravel 11**. Ao correr `composer create-project laravel/laravel:^11.0`, o Composer recusou a instalação porque **todas** as versões 11.x disponíveis (11.31.0 até à última, 11.56.0) estão marcadas com advisories de segurança sem correção — a série 11 já passou da janela de suporte de segurança (lançada em março de 2024). Instalar deliberadamente uma versão insegura só para bater certo com o número da spec contradiz o próprio objetivo do projeto ("código de produção", não "código que compila"). Optou-se por usar a versão estável mais recente sem advisories pendentes; o resto da stack (PHP 8.3+, Inertia, React, Tailwind, pgvector) mantém-se exatamente como especificado.
+
+## Como correr localmente
+
+Pré-requisito: Docker + Docker Compose.
+
+```bash
+git clone <este-repositório>
+cd legislacao-pt-watcher
+cp app/.env.example app/.env
+docker compose up -d --build
+docker compose exec app php artisan key:generate
+docker compose exec app php artisan migrate
+```
+
+Serviços expostos:
+
+| Serviço | URL |
+|---|---|
+| Aplicação | http://localhost:8080 |
+| Mailpit (caixa de entrada de teste, ver F6 abaixo) | http://localhost:8025 |
+| Microserviço de embeddings | http://localhost:8000/health |
+| Ollama | http://localhost:11434 |
+
+Para popular o sistema com legislação real (isto faz um `git clone` de um repositório com mais de 100 mil ficheiros — ver "Limitações conhecidas" antes de correr sem `--limite`):
+
+```bash
+docker compose exec app php artisan legislacao:ingerir --limite=20
+docker compose exec app php artisan legislacao:gerar-embeddings-pendentes
+docker compose exec app php artisan legislacao:notificar-perfis
+```
+
+Para ingerir o repositório completo (~110 mil ficheiros, confirmado a funcionar — ver "Limitações conhecidas" sobre o tempo real que isto demora): omitir `--limite` no primeiro comando. A geração de embeddings para todas as publicações é o passo lento (horas, CPU-bound); escalar os workers ajuda até ao limite físico da máquina:
+
+```bash
+docker compose exec app php artisan legislacao:ingerir   # sem --limite: ingere tudo (rápido, minutos)
+docker compose up -d --scale queue=6 queue                # mais processos de fila em paralelo
+docker compose exec app php artisan legislacao:gerar-embeddings-pendentes --limite=999999
+```
+
+Em produção, os quatro jobs (`legislacao:ingerir`, `legislacao:gerar-embeddings-pendentes`, `legislacao:notificar-perfis`, `legislacao:fechar-metricas-do-dia`) correm sozinhos via `routes/console.php` (Laravel Scheduler) + o serviço `scheduler` do `docker-compose.yml`; não é preciso invocá-los manualmente fora de desenvolvimento/demonstração. Cadência: `legislacao:ingerir` de hora a hora, `legislacao:notificar-perfis` de 2 em 2 horas (janela de 3h), `legislacao:gerar-embeddings-pendentes` de 15 em 15 minutos (rede de segurança), `legislacao:fechar-metricas-do-dia` uma vez por dia às 23:55.
+
+### Porque não se vai buscar legislação diretamente à DRE
+
+Foi ponderado ir buscar as publicações diretamente ao Diário da República em vez de passar pelo `legalize-pt`, para reduzir o atraso até uma lei nova ficar disponível no sistema. Investigação real antes de decidir: não existe nenhuma API pública documentada da DRE (`dre.pt`/`diariodarepublica.pt` é uma aplicação OutSystems sem `robots.txt`, sem página de developers, sem dataset próprio em `dados.gov.pt`) — o próprio `legalize-pt` já fala com a mesma API interna e não documentada que a DRE usa para as suas atualizações diárias. Ir "direto à fonte" seria, na prática, fazer reverse-engineering dessa mesma API não documentada, sem ganho real de oficialidade ou estabilidade, e reintroduzindo exatamente a duplicação de esforço que a especificação original deste projeto pede para evitar.
+
+A solução adotada para o objetivo real (leis atualizadas no mesmo dia) foi aumentar a frequência com que o **nosso** pipeline verifica o `legalize-pt` — de uma vez por dia para de hora a hora — já que os commits desse repositório mostram estar tipicamente atualizados no próprio dia ou no dia seguinte à publicação oficial, e um `git fetch` sem novidades é uma operação barata.
+
+### Testes
+
+```bash
+# PHP (Pest) — precisa de Postgres+pgvector a correr; ver phpunit.xml
+cd app && php artisan test
+
+# Lint
+cd app && ./vendor/bin/pint --test
+
+# Python (microserviço de embeddings) — o teste de similaridade semântica
+# carrega o modelo real (~1.1GB na primeira vez)
+cd embeddings-service && pip install -r requirements-dev.txt && pytest -v
+
+# E2E (Playwright) — sobe automaticamente um servidor `php artisan serve`
+# dedicado (base de dados legislacao_pt_e2e) e um substituto do
+# microserviço de embeddings; ver playwright.config.js
+cd app && npx playwright install chromium && npm run test:e2e
+```
+
+## Limitações conhecidas
+
+- **Cobertura**: só Série I do Diário da República, restrita aos tipos de ato normativo que o `legalize-pt` cobre (ver o README desse projeto). Despachos e avisos fora da Série I não entram.
+- **Dependência de projeto terceiro**: a ingestão depende inteiramente da estrutura e disponibilidade do `legalize-pt`. Uma mudança no formato do frontmatter YAML desse repositório quebraria o parser (`app/Services/LegalizePt/PublicacaoFrontmatter.php`) até ser atualizado.
+- **Histórico anterior ao arranque do sistema não é reconstruído automaticamente.** O primeiro `legislacao:ingerir` (modo *bootstrap*) só captura o texto *atual* de cada lei como linha de base — não percorre o histórico completo de commits do `legalize-pt` (que, para uma lei muito alterada ao longo de décadas, pode ter dezenas de reformas). `historico_alteracoes` só regista alterações detetadas *depois* de o sistema começar a acompanhar essa lei. Percorrer o histórico completo de cada ficheiro seria possível (`git log -- <caminho>`), mas para ~110 mil ficheiros isso é um trabalho de importação à parte que ficou fora do âmbito desta versão.
+- **`diploma_alterador_eli_id` não é determinado automaticamente.** Saber com confiança qual diploma causou uma alteração exigiria analisar o texto ou a mensagem de commit do `legalize-pt` de forma heurística — decidiu-se não adivinhar: o campo fica `null` a menos que seja preenchido manualmente, para não apresentar uma atribuição errada como se fosse certa.
+- **Custo de compute dos embeddings, medido a sério contra os 109.930 ficheiros reais do `legalize-pt`**: o microserviço corre em CPU (sem GPU), sentence-transformers + `intfloat/multilingual-e5-base`. Um teste isolado com uma frase curta sugeria ~33ms por embedding — enganador: o texto completo de uma lei real (até 3000 caracteres, ver `GerarEmbeddingPublicacao::MAX_CHARS_ENVIADOS`) demora **700-1000ms** a codificar, porque é isso que o modelo tem de facto de processar. Com o microserviço a correr com 4 processos uvicorn (`embeddings-service/Dockerfile`) numa máquina de 8 núcleos, isto satura perto de 600% de CPU e sustenta uns 7-10 embeddings/segundo — ingerir a totalidade do `legalize-pt` demora horas, não minutos, mesmo com a fila do Laravel escalada a 6 workers em paralelo. Escalar mais processos uvicorn não ajudou, precisamente porque o gargalo é CPU, não concorrência: a máquina já estava perto do limite físico.
+- **Ingestão em massa do repositório real — feita e confirmada, do início ao fim**: os 109.930 ficheiros sob `pt/` do `legalize-pt` foram ingeridos por completo (F1: `109929 processada(s), 0 com erro`) e a geração de embeddings (F2) para a totalidade destas publicações **terminou também**, com 0 erros e 4.430 publicações que precisaram de pelo menos um retry (o mecanismo de retry da F2 a funcionar de facto em produção, não só em teste). Demorou cerca de 4h15 no total, a um ritmo médio de ~7 embeddings/segundo com o microserviço saturado a ~600% CPU (4 processos uvicorn, 6 workers de fila Laravel). Base de dados final: 1007 MB. A flag `--limite=N` do `legislacao:ingerir` continua a existir para quem preferir processar em lotes menores em vez de ingerir tudo de uma vez.
+- **Sem sistema de papéis/administração.** A página de métricas (F9) é acessível a qualquer utilizador autenticado, não só a administradores — a spec permitia isto ("pode ser admin-only"); implementar um sistema de papéis só para uma página ficou fora do âmbito.
+- **CI não foi corrido no GitHub.** O workflow (`.github/workflows/ci.yml`) foi escrito e cada um dos seus passos foi validado manualmente em local (migrations contra Postgres+pgvector real, `pint --test`, `php artisan test`, `npm run build`, `pytest`, `playwright test`), mas este repositório não tem remoto configurado, por isso o workflow em si nunca correu dentro do GitHub Actions.
+- **A integração com Ollama em si (`OllamaClient`, `POST /api/generate`) nunca foi exercitada contra um modelo Ollama real a gerar texto — só o caminho de falha o foi.** O container Ollama correu dentro da stack Docker Compose e recebeu um pedido real do sistema; como o modelo (`mistral:7b`) nunca chegou a ser descarregado nesta sessão (`ollama pull` foi interrompido a meio, por decisão consciente de custo/tempo), a chamada real ao Ollama falhou por o modelo não existir — e o sistema comportou-se exatamente como devia: notificação enviada na mesma, sem explicação, sem bloquear nada. O caminho de falha está confirmado duas vezes (teste automatizado com `Http::fake` + Ollama real sem modelo); o caminho de sucesso da integração `OllamaClient` especificamente, não.
+- **O *desenho do prompt* da F5 foi validado com um LLM local real — via LM Studio, não Ollama.** Para não depender de descarregar o `mistral:7b`, o prompt exato que `ExplicacaoRelevanciaService::construirPrompt()` gera foi enviado a um LM Studio já a correr localmente (modelo `qwen/qwen3.5-9b`, API compatível com OpenAI) para o mesmo par perfil/publicação da verificação manual abaixo. A resposta foi coerente, em português correto, e claramente fundamentada no texto fornecido — prova de que o prompt funciona bem com um LLM real, mesmo não sendo Ollama. O código de produção continua a falar só com a API do Ollama (fixada pela spec); não foi adicionado suporte a LM Studio/OpenAI ao `OllamaClient`.
+
+## O que está feito e testado
+
+Todas as 9 features da especificação (F1–F9) estão implementadas com testes automatizados reais a passar contra infraestrutura real (Postgres+pgvector real, não SQLite; modelo de embeddings real nos testes do microserviço; git real em repositórios de fixture para os testes de ingestão):
+
+- **F1 — Ingestão e versionamento**: idempotente (correr 2x não duplica), ficheiro malformado não para o job, `--limite` para processar em lotes.
+- **F2 — Geração de embeddings**: falha do microserviço marca a publicação para retry sem a perder.
+- **F3 — Perfis de interesse**: CRUD completo, múltiplos perfis ativos por utilizador, validação de input.
+- **F4 — Motor de matching**: similaridade de cosseno calculada pelo próprio pgvector, verificada com vetores conhecidos; nunca renotifica o mesmo par perfil/publicação.
+- **F5 — Explicação via Ollama**: falha não bloqueia a notificação.
+- **F6 — Notificações por email**: template com preview testado; falha de envio não trava o job.
+- **F7 — Vista de diff/consolidação**: testada com 0, 1 e múltiplas alterações.
+- **F8 — Dashboard**: paginação funcional, estado vazio tratado.
+- **F9 — Observabilidade**: métricas refletem números reais dos jobs (verificado por teste), não valores fixos.
+- **Extra — Assistente de chat (RAG)**: cita a fonte usada; nunca chama o LLM sem contexto acima do threshold mínimo; erros do microserviço de embeddings ou do LLM devolvem 503 com mensagem clara em vez de rebentar. Verificado ao vivo contra um LM Studio real (ver secção dedicada acima).
+
+## O que ficou por fazer
+
+- Reconstrução do histórico de alterações anterior ao arranque do sistema (ver "Limitações conhecidas").
+- Atribuição automática de `diploma_alterador_eli_id`.
+- Sistema de papéis/administração.
+- *Batching* de chamadas ao microserviço de embeddings (atualmente uma chamada HTTP por publicação).
+- Gerar uma explicação com o `OllamaClient` a falar de facto com um modelo Ollama carregado (ver nota em "Limitações conhecidas" — o desenho do prompt foi validado com um LLM real, mas via LM Studio, não pela integração Ollama em si).
+- ~~Ingestão do `legalize-pt` real sem `--limite`~~ — feito (ver secção seguinte): os 109.930 ficheiros reais foram ingeridos com 0 erros. O que fica como trabalho contínuo, não pendente de implementação, é deixar a geração de embeddings (F2) apanhar o atraso para essa totalidade — é lenta por ser CPU-bound (ver "Limitações conhecidas"), não por faltar código.
+
+## Verificação manual do ciclo completo — resultado real
+
+A especificação original marca este passo como não-automatizável e exige confirmação humana antes de considerar o projeto "feito". Foi feita, contra a stack Docker Compose completa a correr localmente (`docker compose up -d`), a 22 de agosto de 2026:
+
+1. **Stack completa no ar**: `app`, `nginx`, `postgres` (pgvector), `embeddings`, `ollama`, `mailpit`, `queue` e `scheduler`, todos como containers Docker reais — não os servidores de desenvolvimento usados pelos testes automatizados.
+2. **Conta e perfil criados pela UI real** (não por seeder): registo em `/register`, perfil "TVDE" criado em `/perfis-interesse` com a descrição "Regulação da atividade de transporte individual remunerado de passageiros (TVDE) e plataformas eletrónicas de mobilidade" — o embedding foi gerado por uma chamada HTTP real ao microserviço, com o modelo `intfloat/multilingual-e5-base` de facto carregado nesse container.
+3. **Publicação real inserida** com o texto público da Lei n.º 45/2018 (regula a atividade de TVDE em Portugal), com embedding gerado pela mesma chamada real ao microserviço — a ingestão automática (F1) via `legalize-pt` não foi usada aqui porque o repositório tem mais de 110 mil ficheiros (ver limitações) e já está coberta por testes de git reais em `tests/Feature/IngestaoLegislacaoTest.php`.
+4. **`legislacao:notificar-perfis` correu de verdade** contra esta base de dados: encontrou o par perfil/publicação, calculou **87,48% de similaridade de cosseno** (via pgvector, não uma reimplementação), e criou a notificação.
+5. **O email chegou mesmo** — confirmado via API do Mailpit (`GET /api/v1/messages`), com assunto "Nova publicação relevante: Lei n.º 45/2018", destinatário correto, e o corpo do template a mostrar título, "Similaridade 87%" e a data formatada em português.
+6. **A explicação em linguagem natural (F5) foi gerada por um LLM local real** — não pela integração Ollama (o modelo `mistral:7b` não estava descarregado), mas enviando o prompt exato produzido por `ExplicacaoRelevanciaService` a um LM Studio já a correr localmente (`qwen/qwen3.5-9b`). Resposta real obtida: *"Esta publicação é relevante pois estabelece o regime jurídico que define as condições de acesso e exercício da atividade de transporte individual remunerado de passageiros através de plataformas eletrónicas, sendo essencial para a conformidade legal dos operadores neste setor."* — gravada na notificação e visível no dashboard real.
+7. **O repositório `legalize-pt` real foi clonado, ingerido e embedado por completo — as 109.930 publicações, do início ao fim**: F1 com `109929 processada(s), 0 com erro`; F2 (embeddings) terminada horas depois com 0 erros e 4.430 retries bem-sucedidos, escalada para 4 processos do microserviço + 6 workers de fila em paralelo (ver "Limitações conhecidas" para os números de tempo/CPU reais). Com a base completa, uma pergunta genuína sobre licença de parentalidade passou a encontrar leis realmente sobre o tema (ex.: Lei n.º 120/2015, "reforça os direitos de maternidade e paternidade", a 87,4% de similaridade) — antes desta ingestão em larga escala, a base só tinha a lei de TVDE inserida manualmente.
+8. **O assistente de chat (RAG, extra) foi testado ao vivo contra o LM Studio**, incluindo o caminho de "não sei": uma pergunta genuína ("Quem pode exercer a atividade de TVDE?") obteve resposta correta citando a fonte a 87,6%; uma pergunta sem qualquer relação ("receita do pastel de nata") foi corretamente rejeitada sem chamar o LLM, depois de corrigido o threshold de deteção (ver secção dedicada acima).
+9. Ao longo desta verificação foram encontrados e corrigidos **sete bugs reais** que nenhum teste automatizado (rodando fora do Docker, ou só contra poucos ficheiros de fixture) tinha apanhado:
+   - Um ficheiro de cache do Composer (`bootstrap/cache/packages.php`, gerado em desenvolvimento local com o Breeze instalado) estava a ser copiado para a imagem de produção, referenciando um pacote `--no-dev` removido — `composer dump-autoload` falhava a construir a imagem. Corrigido no `.dockerignore`.
+   - O volume partilhado entre `app` e `nginx` (para os assets do Vite) ficava com o dono errado (root em vez de `www`), impedindo o script de arranque de sincronizar os ficheiros compilados — o container entrava em crash-loop. Corrigido no `Dockerfile` (`chown`) e tornado resiliente a reconstruções da imagem via `entrypoint.sh`.
+   - A imagem base `php:8.3-fpm-alpine` não satisfazia uma dependência do `composer.lock` (resolvido no host, com PHP 8.5) que exige PHP ≥ 8.4.1 — só rebentava em tempo de execução, não durante o build. Corrigido para `php:8.4-fpm-alpine`.
+   - O nginx resolvia o IP do container `app` uma única vez no arranque e ficava preso a esse IP depois de o `app` ser recriado, devolvendo 502 — corrigido com o resolver DNS interno do Docker (127.0.0.11) e `fastcgi_pass` numa variável, para re-resolver a cada pedido.
+   - A data no email aparecia como "10 de **August** de 2018" — `APP_LOCALE` estava em `en` apesar de toda a aplicação estar em português. Corrigido para `pt_PT`.
+   - **`Publicacao::whereIn('origem_path', $caminhos)` no modo bootstrap do `legislacao:ingerir` construía uma query com um parâmetro por ficheiro candidato** — contra os ~110 mil ficheiros reais, isso excede o limite do Postgres de 65535 parâmetros por instrução (`SQLSTATE[HY000]: number of parameters must be between 0 and 65535`) e a ingestão falhava a meio. Os testes automatizados (2-4 ficheiros de fixture) nunca tinham hipótese de apanhar isto. Corrigido: ler todos os `origem_path` já gravados numa única SELECT sem parâmetros variáveis e cruzar em PHP (`array_flip` + filtro), em vez de um `whereIn` do tamanho da lista de candidatos.
+   - O threshold do assistente de chat (0.3) não filtrava nada de facto — ver secção "Extra: assistente" acima.
+
+Isto é exatamente o tipo de problema que só aparece a correr a stack a sério, e em particular só aparece **à escala real** (o bug do `whereIn` não existia em nenhum teste com poucos ficheiros) — nenhum destes bugs era visível nos testes Pest/pytest/Playwright isolados. Screenshots reais desta verificação (dashboard, lista de legislação, perfis, assistente) foram capturados via Playwright contra a stack em `http://localhost:8080` e podem ser reproduzidos com os scripts em `tests/e2e/manual-*.mjs`.
+
+**O que esta verificação NÃO cobriu**: entrega de email a um servidor SMTP real fora do Mailpit (ver "O que ficou por fazer"), e a integração `OllamaClient` a falar com um modelo Ollama de facto carregado — o modelo nunca foi descarregado nesta sessão; o texto da explicação acima veio de um LLM real, mas via LM Studio, não pelo caminho Ollama do código de produção (ver nota sobre F5 em "Limitações conhecidas").

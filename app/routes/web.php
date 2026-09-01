@@ -1,0 +1,48 @@
+<?php
+
+use App\Http\Controllers\ChatController;
+use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\LegislacaoController;
+use App\Http\Controllers\MetricasController;
+use App\Http\Controllers\PerfilInteresseController;
+use App\Http\Controllers\ProfileController;
+use App\Models\Publicacao;
+use Illuminate\Support\Facades\Route;
+use Inertia\Inertia;
+
+Route::get('/', function () {
+    return Inertia::render('Welcome', [
+        'canLogin' => Route::has('login'),
+        'canRegister' => Route::has('register'),
+        'totalPublicacoes' => Publicacao::count(),
+        'totalComEmbedding' => Publicacao::whereNotNull('processado_em')->count(),
+    ]);
+});
+
+Route::get('/dashboard', [DashboardController::class, 'index'])
+    ->middleware(['auth', 'verified'])
+    ->name('dashboard');
+
+Route::middleware('auth')->group(function () {
+    Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
+    Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
+    Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
+
+    Route::resource('perfis-interesse', PerfilInteresseController::class)
+        ->parameters(['perfis-interesse' => 'perfilInteresse'])
+        ->only(['index', 'store', 'update', 'destroy']);
+
+    Route::get('/legislacao', [LegislacaoController::class, 'index'])->name('legislacao.index');
+    Route::get('/legislacao/{publicacao}', [LegislacaoController::class, 'show'])->name('legislacao.show');
+    Route::post('/legislacao/{publicacao}/historico-completo', [LegislacaoController::class, 'carregarHistoricoCompleto'])->name('legislacao.historico-completo');
+
+    Route::get('/metricas', [MetricasController::class, 'index'])->name('metricas.index');
+
+    Route::get('/assistente', [ChatController::class, 'index'])->name('chat.index');
+    Route::middleware('throttle:chat')->group(function () {
+        Route::post('/assistente/perguntar', [ChatController::class, 'perguntar'])->name('chat.perguntar');
+        Route::post('/assistente/perguntar-stream', [ChatController::class, 'perguntarStream'])->name('chat.perguntar-stream');
+    });
+});
+
+require __DIR__.'/auth.php';

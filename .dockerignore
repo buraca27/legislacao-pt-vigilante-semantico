@@ -1,0 +1,15 @@
+app/vendor
+app/node_modules
+app/public/build
+app/public/hot
+app/bootstrap/cache/*.php
+app/storage/framework/cache/*
+app/storage/framework/sessions/*
+app/storage/framework/views/*
+app/storage/logs/*
+app/.env
+app/.phpunit.cache
+embeddings-service/.venv
+embeddings-service/__pycache__
+embeddings-service/.pytest_cache
+.git

@@ -1,0 +1,131 @@
+<?php
+
+namespace App\Services\Chat;
+
+use App\Exceptions\ChatLlmException;
+use App\Exceptions\EmbeddingsServiceException;
+use App\Models\Publicacao;
+use App\Services\Embeddings\EmbeddingsClient;
+use App\Services\Llm\OpenAiCompatibleClient;
+use Illuminate\Support\Collection;
+use Pgvector\Laravel\Distance;
+
+/**
+ * Assistente de perguntas e respostas sobre a legislação já ingerida
+ * (RAG: recuperação semântica + geração). Funcionalidade extra, pedida
+ * fora do âmbito original F1-F9 — ver README.
+ *
+ * Não gera respostas "no vazio": se não houver nenhuma publicação
+ * suficientemente próxima da pergunta, devolve uma resposta fixa a dizer
+ * isso em vez de arriscar uma alucinação do LLM sem fundamento nos dados
+ * reais do sistema.
+ */
+class LegislacaoChatService
+{
+    private const SEM_RESULTADOS = 'Não encontrei nenhuma publicação na base de dados atual que pareça relacionada com esta pergunta. O sistema só conhece as leis que já foram ingeridas — experimenta perguntar sobre um tema para o qual já exista legislação processada.';
+
+    public function __construct(
+        private readonly EmbeddingsClient $embeddings,
+        private readonly OpenAiCompatibleClient $llm,
+    ) {}
+
+    /**
+     * @return array{resposta: string, fontes: Collection<int, Publicacao>}
+     *
+     * @throws EmbeddingsServiceException
+     * @throws ChatLlmException
+     */
+    public function perguntar(string $pergunta): array
+    {
+        $fontes = $this->recuperarFontes($pergunta);
+
+        if ($fontes->isEmpty()) {
+            return ['resposta' => self::SEM_RESULTADOS, 'fontes' => collect()];
+        }
+
+        $resposta = $this->llm->chat($this->construirMensagens($pergunta, $fontes));
+
+        return ['resposta' => $resposta, 'fontes' => $fontes];
+    }
+
+    /**
+     * Variante em streaming, para a UI mostrar a resposta a ser escrita à
+     * medida que chega do LLM em vez de esperar pela resposta completa
+     * (útil sobretudo com modelos "thinking", que podem demorar minutos).
+     *
+     * Produz eventos na forma:
+     * - ['type' => 'fontes', 'fontes' => Collection<Publicacao>]  (sempre primeiro)
+     * - ['type' => 'reasoning', 'text' => string]                 (0+, raciocínio interno do modelo, se o expuser)
+     * - ['type' => 'content', 'text' => string]                   (0+, texto da resposta em si)
+     *
+     * @return \Generator<array{type: string, fontes?: Collection<int, Publicacao>, text?: string}>
+     *
+     * @throws EmbeddingsServiceException
+     * @throws ChatLlmException
+     */
+    public function perguntarStream(string $pergunta): \Generator
+    {
+        $fontes = $this->recuperarFontes($pergunta);
+
+        yield ['type' => 'fontes', 'fontes' => $fontes];
+
+        if ($fontes->isEmpty()) {
+            yield ['type' => 'content', 'text' => self::SEM_RESULTADOS];
+
+            return;
+        }
+
+        yield from $this->llm->chatStream($this->construirMensagens($pergunta, $fontes));
+    }
+
+    /**
+     * @return Collection<int, Publicacao>
+     *
+     * @throws EmbeddingsServiceException
+     */
+    private function recuperarFontes(string $pergunta): Collection
+    {
+        $vetor = $this->embeddings->embed($pergunta, 'query')['embedding'];
+
+        return Publicacao::query()
+            ->whereNotNull('embedding')
+            ->nearestNeighbors('embedding', $vetor, Distance::Cosine)
+            ->take((int) config('legislacao.chat.max_fontes'))
+            ->get()
+            ->map(function (Publicacao $publicacao) {
+                $publicacao->score_similaridade = 1 - (float) $publicacao->neighbor_distance;
+
+                return $publicacao;
+            })
+            ->filter(fn (Publicacao $p) => $p->score_similaridade >= (float) config('legislacao.chat.threshold_minimo'))
+            ->values();
+    }
+
+    /**
+     * @param  Collection<int, Publicacao>  $fontes
+     * @return list<array{role: string, content: string}>
+     */
+    private function construirMensagens(string $pergunta, Collection $fontes): array
+    {
+        $contexto = $fontes
+            ->map(fn (Publicacao $p, int $i) => sprintf(
+                "[%d] %s (%s)\n%s",
+                $i + 1,
+                $p->titulo,
+                $p->eli_id,
+                mb_substr($p->texto_completo, 0, 1200),
+            ))
+            ->implode("\n\n---\n\n");
+
+        return [
+            [
+                'role' => 'system',
+                'content' => 'És um assistente que responde a perguntas sobre legislação portuguesa, com base APENAS nos excertos de diplomas fornecidos pelo utilizador. Lê todos os excertos antes de responder — a resposta pode estar espalhada por mais do que um diploma (ex.: uma lei-base e um decreto-lei que a altera), por isso cruza a informação entre eles em vez de olhar só para o primeiro. Se, mesmo assim, a resposta não estiver claramente nos excertos, diz que não tens essa informação disponível no sistema em vez de inventar. Responde em português europeu, de forma clara, direta e sem introduções desnecessárias. Quando usares um excerto, refere o número entre parêntesis retos, ex.: [1].',
+            ],
+            [
+                'role' => 'user',
+                'content' => "Excertos de legislação disponíveis no sistema:\n\n{$contexto}\n\n---\n\nPergunta: {$pergunta}",
+            ],
+        ];
+    }
+}

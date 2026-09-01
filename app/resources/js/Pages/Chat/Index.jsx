@@ -1,0 +1,239 @@
+import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
+import { Head, Link } from '@inertiajs/react';
+import { useRef, useState } from 'react';
+
+function lerCookie(nome) {
+    const match = document.cookie.match(new RegExp('(?:^|; )' + nome + '=([^;]*)'));
+    return match ? decodeURIComponent(match[1]) : null;
+}
+
+/**
+ * Lê a resposta como Server-Sent Events (`data: {...}\n\n`, terminado por
+ * `data: [DONE]`) e chama onEvento para cada um. Formato confirmado contra
+ * o LM Studio real (compatível com OpenAI) — ver
+ * app/Services/Llm/OpenAiCompatibleClient.php::chatStream().
+ */
+async function lerEventosStream(response, onEvento) {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+
+        let indiceSeparador;
+        while ((indiceSeparador = buffer.indexOf('\n\n')) !== -1) {
+            const bloco = buffer.slice(0, indiceSeparador);
+            buffer = buffer.slice(indiceSeparador + 2);
+
+            const linhaDados = bloco.split('\n').find((l) => l.startsWith('data: '));
+            if (!linhaDados) continue;
+
+            const dados = linhaDados.slice('data: '.length);
+            if (dados === '[DONE]') return;
+
+            onEvento(JSON.parse(dados));
+        }
+    }
+}
+
+export default function Index() {
+    const [mensagens, setMensagens] = useState([]);
+    const [pergunta, setPergunta] = useState('');
+    const [aEnviar, setAEnviar] = useState(false);
+    const [erro, setErro] = useState(null);
+    const fimRef = useRef(null);
+
+    const atualizarUltimaMensagem = (atualizar) => {
+        setMensagens((m) => {
+            const copia = [...m];
+            copia[copia.length - 1] = atualizar(copia[copia.length - 1]);
+            return copia;
+        });
+        setTimeout(() => fimRef.current?.scrollIntoView({ behavior: 'smooth' }), 30);
+    };
+
+    const enviar = async (e) => {
+        e.preventDefault();
+        if (pergunta.trim().length < 5 || aEnviar) return;
+
+        const perguntaAtual = pergunta.trim();
+        setMensagens((m) => [
+            ...m,
+            { autor: 'utilizador', texto: perguntaAtual },
+            { autor: 'assistente', texto: '', raciocinio: '', fontes: [], aEscrever: true },
+        ]);
+        setPergunta('');
+        setErro(null);
+        setAEnviar(true);
+
+        try {
+            const response = await fetch(route('chat.perguntar-stream'), {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'text/event-stream',
+                    'X-XSRF-TOKEN': lerCookie('XSRF-TOKEN'),
+                },
+                body: JSON.stringify({ pergunta: perguntaAtual }),
+            });
+
+            if (!response.ok) {
+                const corpo = await response.json().catch(() => ({}));
+                throw new Error(
+                    corpo.errors?.pergunta?.[0] || 'Não foi possível obter resposta agora.',
+                );
+            }
+
+            await lerEventosStream(response, (evento) => {
+                if (evento.type === 'fontes') {
+                    atualizarUltimaMensagem((msg) => ({ ...msg, fontes: evento.fontes }));
+                } else if (evento.type === 'reasoning') {
+                    atualizarUltimaMensagem((msg) => ({
+                        ...msg,
+                        raciocinio: msg.raciocinio + evento.text,
+                    }));
+                } else if (evento.type === 'content') {
+                    atualizarUltimaMensagem((msg) => ({
+                        ...msg,
+                        texto: msg.texto + evento.text,
+                    }));
+                } else if (evento.type === 'erro') {
+                    setErro(evento.text);
+                }
+            });
+        } catch (err) {
+            setErro(err.message || 'Não foi possível obter resposta agora.');
+        } finally {
+            atualizarUltimaMensagem((msg) => ({ ...msg, aEscrever: false }));
+            setAEnviar(false);
+        }
+    };
+
+    return (
+        <AuthenticatedLayout
+            header={
+                <h2 className="text-xl font-semibold leading-tight text-gray-800">
+                    Assistente de legislação
+                </h2>
+            }
+        >
+            <Head title="Assistente" />
+
+            <div className="py-12">
+                <div className="mx-auto max-w-3xl sm:px-6 lg:px-8">
+                    <div className="overflow-hidden bg-white shadow-sm sm:rounded-lg">
+                        <div className="border-b border-gray-200 p-6">
+                            <p className="text-sm text-gray-600">
+                                Pergunta em linguagem natural sobre a
+                                legislação já ingerida no sistema. As
+                                respostas baseiam-se só nas publicações que
+                                já foram processadas — se não houver nenhuma
+                                relacionada, o assistente diz isso em vez de
+                                inventar. A resposta vai aparecendo à medida
+                                que é gerada.
+                            </p>
+                        </div>
+
+                        <div className="max-h-[28rem] space-y-4 overflow-y-auto p-6">
+                            {mensagens.length === 0 && (
+                                <p className="text-sm text-gray-400">
+                                    ex.: "O que regula a atividade de TVDE em
+                                    Portugal?"
+                                </p>
+                            )}
+
+                            {mensagens.map((m, i) => (
+                                <div
+                                    key={i}
+                                    className={
+                                        m.autor === 'utilizador'
+                                            ? 'ml-auto max-w-[85%] rounded-lg bg-indigo-600 px-4 py-2 text-sm text-white'
+                                            : 'mr-auto max-w-[85%] rounded-lg bg-gray-100 px-4 py-2 text-sm text-gray-800'
+                                    }
+                                >
+                                    {m.autor === 'assistente' &&
+                                        m.aEscrever &&
+                                        m.texto === '' &&
+                                        m.raciocinio !== '' && (
+                                            <p className="mb-1 text-xs italic text-gray-400">
+                                                a pensar...
+                                            </p>
+                                        )}
+
+                                    {m.autor === 'assistente' &&
+                                    m.aEscrever &&
+                                    m.texto === '' &&
+                                    m.raciocinio === '' ? (
+                                        <p className="text-gray-400">A processar...</p>
+                                    ) : (
+                                        <p className="whitespace-pre-wrap">
+                                            {m.texto}
+                                            {m.aEscrever && (
+                                                <span className="ml-0.5 inline-block h-3 w-1.5 animate-pulse bg-gray-400 align-middle" />
+                                            )}
+                                        </p>
+                                    )}
+
+                                    {m.fontes && m.fontes.length > 0 && (
+                                        <div className="mt-2 space-y-1 border-t border-gray-300 pt-2">
+                                            {m.fontes.map((f) => (
+                                                <Link
+                                                    key={f.id}
+                                                    href={route(
+                                                        'legislacao.show',
+                                                        f.id,
+                                                    )}
+                                                    className="block text-xs text-indigo-600 hover:underline"
+                                                >
+                                                    {f.titulo} (
+                                                    {Math.round(
+                                                        f.score_similaridade *
+                                                            100,
+                                                    )}
+                                                    %)
+                                                </Link>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            ))}
+
+                            <div ref={fimRef} />
+                        </div>
+
+                        {erro && (
+                            <div className="border-t border-red-100 bg-red-50 px-6 py-2 text-sm text-red-700">
+                                {erro}
+                            </div>
+                        )}
+
+                        <form
+                            onSubmit={enviar}
+                            className="flex gap-2 border-t border-gray-200 p-4"
+                        >
+                            <input
+                                type="text"
+                                value={pergunta}
+                                onChange={(e) => setPergunta(e.target.value)}
+                                placeholder="Escreve a tua pergunta..."
+                                className="block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500"
+                                disabled={aEnviar}
+                            />
+                            <button
+                                type="submit"
+                                disabled={aEnviar || pergunta.trim().length < 5}
+                                className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+                            >
+                                Perguntar
+                            </button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </AuthenticatedLayout>
+    );
+}

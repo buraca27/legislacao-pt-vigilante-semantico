@@ -1,0 +1,271 @@
+<?php
+
+namespace App\Services\LegalizePt;
+
+use App\Exceptions\LegalizePtSyncException;
+use Illuminate\Contracts\Process\ProcessResult;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Process;
+use Symfony\Component\Process\Exception\ProcessTimedOutException;
+
+/**
+ * Acesso ao checkout local do repositório legalize-pt via `git` de linha de
+ * comandos (Illuminate\Support\Facades\Process). Não reimplementa lógica de
+ * versionamento — delega tudo ao próprio git, tal como a spec pede.
+ */
+class GitRepository
+{
+    private const CLONE_TIMEOUT_SECONDS = 1800; // primeiro clone pode ser grande
+
+    private const COMMAND_TIMEOUT_SECONDS = 60;
+
+    public function __construct(
+        private readonly string $repoUrl,
+        private readonly string $repoPath,
+    ) {}
+
+    /**
+     * Garante que existe um checkout local funcional. Clona se ainda não
+     * existir; não faz nada se já existir (a atualização é feita por
+     * fetchAndReset()).
+     */
+    public function ensureCloned(): void
+    {
+        if (is_dir($this->repoPath.DIRECTORY_SEPARATOR.'.git')) {
+            return;
+        }
+
+        if (! is_dir($this->repoPath)) {
+            if (! @mkdir($this->repoPath, 0775, recursive: true) && ! is_dir($this->repoPath)) {
+                throw new LegalizePtSyncException("Não foi possível criar o diretório do repositório: {$this->repoPath}");
+            }
+        }
+
+        $result = $this->run(['git', 'clone', '--quiet', $this->repoUrl, '.'], self::CLONE_TIMEOUT_SECONDS);
+
+        if ($result->failed()) {
+            throw new LegalizePtSyncException(
+                "Falha ao clonar {$this->repoUrl}: ".trim($result->errorOutput())
+            );
+        }
+    }
+
+    /**
+     * Atualiza o checkout local para o HEAD remoto (fetch + reset --hard).
+     * Usa reset em vez de merge/pull propositadamente: este checkout é um
+     * espelho só-de-leitura, nunca tem alterações locais para preservar, e
+     * um reset é imune a conflitos de merge que um `git pull` automatizado
+     * não saberia resolver sozinho.
+     */
+    public function fetchAndReset(string $branch = 'main'): void
+    {
+        $fetch = $this->run(['git', 'fetch', '--quiet', 'origin', $branch], self::CLONE_TIMEOUT_SECONDS);
+        if ($fetch->failed()) {
+            throw new LegalizePtSyncException(
+                'Falha ao atualizar (fetch) o repositório legalize-pt: '.trim($fetch->errorOutput())
+            );
+        }
+
+        $reset = $this->run(['git', 'reset', '--quiet', '--hard', "origin/{$branch}"]);
+        if ($reset->failed()) {
+            throw new LegalizePtSyncException(
+                'Falha ao aplicar (reset) a atualização do legalize-pt: '.trim($reset->errorOutput())
+            );
+        }
+    }
+
+    public function headHash(): string
+    {
+        $result = $this->run(['git', 'rev-parse', 'HEAD']);
+        if ($result->failed()) {
+            throw new LegalizePtSyncException('Falha ao obter o commit HEAD: '.trim($result->errorOutput()));
+        }
+
+        return trim($result->output());
+    }
+
+    /**
+     * Lista os caminhos (relativos) de todos os ficheiros .md sob pt/ no
+     * commit atualmente em checkout (HEAD).
+     *
+     * @return list<string>
+     */
+    public function listCurrentMarkdownFiles(): array
+    {
+        $result = $this->run(['git', 'ls-files', 'pt/*.md']);
+        if ($result->failed()) {
+            throw new LegalizePtSyncException('Falha ao listar ficheiros do legalize-pt: '.trim($result->errorOutput()));
+        }
+
+        return array_values(array_filter(explode("\n", trim($result->output()))));
+    }
+
+    /**
+     * Caminhos (relativos) que mudaram entre dois commits, restritos a pt/.
+     *
+     * @return list<string>
+     */
+    public function changedMarkdownFilesBetween(string $fromHash, string $toHash): array
+    {
+        $result = $this->run(['git', 'diff', '--name-only', $fromHash, $toHash, '--', 'pt/*.md']);
+        if ($result->failed()) {
+            throw new LegalizePtSyncException(
+                "Falha ao comparar {$fromHash}..{$toHash}: ".trim($result->errorOutput())
+            );
+        }
+
+        return array_values(array_filter(explode("\n", trim($result->output()))));
+    }
+
+    /**
+     * Lê o conteúdo de um ficheiro tal como está no working tree (HEAD).
+     */
+    public function readWorkingTreeFile(string $relativePath): string
+    {
+        $fullPath = $this->repoPath.DIRECTORY_SEPARATOR.str_replace('/', DIRECTORY_SEPARATOR, $relativePath);
+
+        if (! is_file($fullPath)) {
+            throw new LegalizePtSyncException("Ficheiro não encontrado no checkout: {$relativePath}");
+        }
+
+        $content = @file_get_contents($fullPath);
+        if ($content === false) {
+            throw new LegalizePtSyncException("Falha ao ler o ficheiro: {$relativePath}");
+        }
+
+        return $content;
+    }
+
+    /**
+     * Lê o conteúdo de um ficheiro tal como estava num commit específico.
+     * Devolve null se o ficheiro não existia nesse commit (documento novo).
+     */
+    public function readFileAtCommit(string $hash, string $relativePath): ?string
+    {
+        $result = $this->run(['git', 'show', "{$hash}:{$relativePath}"]);
+
+        if ($result->failed()) {
+            // git show devolve exit code != 0 tanto para "ficheiro não existe
+            // nesse commit" como para erros reais — distinguimos pelo texto.
+            if (str_contains($result->errorOutput(), 'does not exist')
+                || str_contains($result->errorOutput(), 'exists on disk, but not in')) {
+                return null;
+            }
+
+            throw new LegalizePtSyncException(
+                "Falha ao ler {$relativePath} no commit {$hash}: ".trim($result->errorOutput())
+            );
+        }
+
+        return $result->output();
+    }
+
+    /**
+     * Data do commit (ISO 8601), tal como registada no git (respeita a data
+     * de publicação oficial usada pelo legalize-pt, não a data em que o
+     * commit foi criado no servidor).
+     */
+    public function commitDate(string $hash): string
+    {
+        $result = $this->run(['git', 'log', '-1', '--format=%aI', $hash]);
+        if ($result->failed()) {
+            throw new LegalizePtSyncException("Falha ao obter a data do commit {$hash}: ".trim($result->errorOutput()));
+        }
+
+        return trim($result->output());
+    }
+
+    /**
+     * Último commit (hash, data ISO 8601, mensagem) que tocou num caminho
+     * dentro do intervalo (fromHash, toHash]. Devolve null se, por alguma
+     * razão, o caminho não aparecer nesse intervalo (não devia acontecer
+     * para um caminho devolvido por changedMarkdownFilesBetween(), mas
+     * tratamos de forma defensiva em vez de assumir).
+     *
+     * @return array{hash: string, date: string, message: string}|null
+     */
+    public function lastCommitTouching(string $relativePath, string $fromHash, string $toHash): ?array
+    {
+        $result = $this->run([
+            'git', 'log', '-1',
+            '--format=%H|%aI|%s',
+            "{$fromHash}..{$toHash}",
+            '--', $relativePath,
+        ]);
+
+        if ($result->failed()) {
+            throw new LegalizePtSyncException(
+                "Falha ao obter o último commit de {$relativePath}: ".trim($result->errorOutput())
+            );
+        }
+
+        $line = trim($result->output());
+        if ($line === '') {
+            return null;
+        }
+
+        [$hash, $date, $message] = array_pad(explode('|', $line, 3), 3, '');
+
+        return ['hash' => $hash, 'date' => $date, 'message' => $message];
+    }
+
+    /**
+     * Todos os commits que tocaram num caminho, do mais antigo para o mais
+     * recente — usado para reconstruir o histórico completo de uma lei
+     * específica sob pedido (não é feito para o repositório inteiro: para
+     * ~110 mil ficheiros isso é caro; para UM ficheiro é rápido).
+     *
+     * @return list<array{hash: string, date: string, message: string}>
+     */
+    public function allCommitsTouching(string $relativePath): array
+    {
+        $result = $this->run([
+            'git', 'log', '--follow', '--reverse',
+            '--format=%H|%aI|%s',
+            '--', $relativePath,
+        ]);
+
+        if ($result->failed()) {
+            throw new LegalizePtSyncException(
+                "Falha ao obter o histórico completo de {$relativePath}: ".trim($result->errorOutput())
+            );
+        }
+
+        $linhas = array_values(array_filter(explode("\n", trim($result->output()))));
+
+        return array_map(function (string $linha) {
+            [$hash, $date, $message] = array_pad(explode('|', $linha, 3), 3, '');
+
+            return ['hash' => $hash, 'date' => $date, 'message' => $message];
+        }, $linhas);
+    }
+
+    public function commitMessage(string $hash): string
+    {
+        $result = $this->run(['git', 'log', '-1', '--format=%s', $hash]);
+        if ($result->failed()) {
+            throw new LegalizePtSyncException("Falha ao obter a mensagem do commit {$hash}: ".trim($result->errorOutput()));
+        }
+
+        return trim($result->output());
+    }
+
+    private function run(array $command, ?int $timeout = null): ProcessResult
+    {
+        try {
+            return Process::path($this->repoPath)
+                ->timeout($timeout ?? self::COMMAND_TIMEOUT_SECONDS)
+                ->run($command);
+        } catch (ProcessTimedOutException $e) {
+            Log::error('legalize-pt: comando git excedeu o tempo limite', [
+                'command' => $command,
+                'timeout' => $timeout ?? self::COMMAND_TIMEOUT_SECONDS,
+            ]);
+
+            throw new LegalizePtSyncException(
+                'Comando git excedeu o tempo limite: '.implode(' ', $command),
+                previous: $e
+            );
+        }
+    }
+}
