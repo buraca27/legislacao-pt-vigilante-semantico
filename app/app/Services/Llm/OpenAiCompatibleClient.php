@@ -93,40 +93,55 @@ class OpenAiCompatibleClient
         $buffer = '';
         $recebeuAlgumPedaco = false;
 
-        while (! $body->eof()) {
-            $buffer .= $body->read(1024);
+        try {
+            while (! $body->eof()) {
+                $buffer .= $body->read(1024);
 
-            while (($posicao = strpos($buffer, "\n")) !== false) {
-                $linha = trim(substr($buffer, 0, $posicao));
-                $buffer = substr($buffer, $posicao + 1);
+                while (($posicao = strpos($buffer, "\n")) !== false) {
+                    $linha = trim(substr($buffer, 0, $posicao));
+                    $buffer = substr($buffer, $posicao + 1);
 
-                if ($linha === '' || ! str_starts_with($linha, 'data: ')) {
-                    continue;
-                }
+                    if ($linha === '' || ! str_starts_with($linha, 'data: ')) {
+                        continue;
+                    }
 
-                $dados = substr($linha, strlen('data: '));
+                    $dados = substr($linha, strlen('data: '));
 
-                if ($dados === '[DONE]') {
-                    continue;
-                }
+                    if ($dados === '[DONE]') {
+                        continue;
+                    }
 
-                $evento = json_decode($dados, associative: true);
-                $delta = $evento['choices'][0]['delta'] ?? null;
+                    $evento = json_decode($dados, associative: true);
+                    $delta = $evento['choices'][0]['delta'] ?? null;
 
-                if (! is_array($delta)) {
-                    continue;
-                }
+                    if (! is_array($delta)) {
+                        continue;
+                    }
 
-                if (isset($delta['reasoning_content']) && $delta['reasoning_content'] !== '') {
-                    $recebeuAlgumPedaco = true;
-                    yield ['type' => 'reasoning', 'text' => $delta['reasoning_content']];
-                }
+                    if (isset($delta['reasoning_content']) && $delta['reasoning_content'] !== '') {
+                        $recebeuAlgumPedaco = true;
+                        yield ['type' => 'reasoning', 'text' => $delta['reasoning_content']];
+                    }
 
-                if (isset($delta['content']) && $delta['content'] !== '') {
-                    $recebeuAlgumPedaco = true;
-                    yield ['type' => 'content', 'text' => $delta['content']];
+                    if (isset($delta['content']) && $delta['content'] !== '') {
+                        $recebeuAlgumPedaco = true;
+                        yield ['type' => 'content', 'text' => $delta['content']];
+                    }
                 }
             }
+        } catch (\Throwable $e) {
+            // $body->read() pode rebentar a meio (timeout de leitura se o
+            // LLM ficar muito tempo sem enviar nada — plausível com um
+            // modelo "thinking" a pausar, ou a ligação a ser cortada) com
+            // uma exceção do PSR-7/Guzzle que não é ConnectionException.
+            // Confirmado ao vivo: sem isto, essa exceção "crua" escapava
+            // até ao controller DEPOIS de o streaming já ter começado
+            // (headers já enviados), rebentando com um fatal "headers
+            // already sent" em vez do evento SSE de erro que a UI sabe
+            // mostrar.
+            Log::warning('chat-llm: falha a ler o stream a meio da resposta', ['erro' => $e->getMessage()]);
+
+            throw new ChatLlmException('Falha ao ler a resposta em streaming do LLM de chat: '.$e->getMessage(), previous: $e);
         }
 
         if (! $recebeuAlgumPedaco) {

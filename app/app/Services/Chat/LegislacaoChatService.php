@@ -5,6 +5,7 @@ namespace App\Services\Chat;
 use App\Exceptions\ChatLlmException;
 use App\Exceptions\EmbeddingsServiceException;
 use App\Models\Publicacao;
+use App\Models\PublicacaoChunk;
 use App\Services\Embeddings\EmbeddingsClient;
 use App\Services\Llm\OpenAiCompatibleClient;
 use Illuminate\Support\Collection;
@@ -79,6 +80,18 @@ class LegislacaoChatService
     }
 
     /**
+     * Recupera ao nível do CHUNK, não da publicação inteira — ver a
+     * migration create_publicacao_chunks_table para o porquê: embutir uma
+     * lei inteira (título + só os primeiros ~3000 caracteres) falha para
+     * diplomas longos, cujos artigos concretos ficam muito depois do
+     * preâmbulo. Cada publicação devolvida carrega o texto do MELHOR chunk
+     * (não o texto completo) em `trecho_relevante`, para o LLM receber o
+     * excerto que de facto respondeu à pergunta, não só o início do
+     * diploma.
+     *
+     * Publicações sem nenhum chunk (ainda por processar — ver
+     * `legislacao:gerar-chunks-pendentes`) não aparecem aqui.
+     *
      * @return Collection<int, Publicacao>
      *
      * @throws EmbeddingsServiceException
@@ -86,18 +99,42 @@ class LegislacaoChatService
     private function recuperarFontes(string $pergunta): Collection
     {
         $vetor = $this->embeddings->embed($pergunta, 'query')['embedding'];
+        $maxFontes = (int) config('legislacao.chat.max_fontes');
+        $threshold = (float) config('legislacao.chat.threshold_minimo');
 
-        return Publicacao::query()
+        // Pede mais chunks do que o número final de fontes: uma lei longa
+        // pode ter vários chunks relevantes, mas só queremos UMA entrada
+        // por lei (a do seu melhor chunk) na lista final de fontes.
+        $melhorChunkPorPublicacao = PublicacaoChunk::query()
             ->whereNotNull('embedding')
             ->nearestNeighbors('embedding', $vetor, Distance::Cosine)
-            ->take((int) config('legislacao.chat.max_fontes'))
+            ->take($maxFontes * 4)
             ->get()
-            ->map(function (Publicacao $publicacao) {
-                $publicacao->score_similaridade = 1 - (float) $publicacao->neighbor_distance;
+            ->map(function (PublicacaoChunk $chunk) {
+                $chunk->score_similaridade = 1 - (float) $chunk->neighbor_distance;
+
+                return $chunk;
+            })
+            ->filter(fn (PublicacaoChunk $chunk) => $chunk->score_similaridade >= $threshold)
+            ->groupBy('publicacao_id')
+            ->map(fn (Collection $chunksDaMesmaLei) => $chunksDaMesmaLei->sortByDesc('score_similaridade')->first())
+            ->sortByDesc('score_similaridade')
+            ->take($maxFontes)
+            ->values();
+
+        $publicacoes = Publicacao::query()
+            ->whereIn('id', $melhorChunkPorPublicacao->pluck('publicacao_id'))
+            ->get()
+            ->keyBy('id');
+
+        return $melhorChunkPorPublicacao
+            ->map(function (PublicacaoChunk $chunk) use ($publicacoes) {
+                $publicacao = $publicacoes->get($chunk->publicacao_id);
+                $publicacao->score_similaridade = $chunk->score_similaridade;
+                $publicacao->trecho_relevante = $chunk->texto;
 
                 return $publicacao;
             })
-            ->filter(fn (Publicacao $p) => $p->score_similaridade >= (float) config('legislacao.chat.threshold_minimo'))
             ->values();
     }
 
@@ -107,13 +144,16 @@ class LegislacaoChatService
      */
     private function construirMensagens(string $pergunta, Collection $fontes): array
     {
+        // trecho_relevante é o texto do chunk que fez esta publicação
+        // aparecer nas fontes (ver recuperarFontes) — não o início do
+        // documento, que para diplomas longos seria só o preâmbulo.
         $contexto = $fontes
             ->map(fn (Publicacao $p, int $i) => sprintf(
                 "[%d] %s (%s)\n%s",
                 $i + 1,
                 $p->titulo,
                 $p->eli_id,
-                mb_substr($p->texto_completo, 0, 1200),
+                $p->trecho_relevante,
             ))
             ->implode("\n\n---\n\n");
 

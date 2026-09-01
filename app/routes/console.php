@@ -27,6 +27,13 @@ Schedule::command('legislacao:gerar-embeddings-pendentes')
     ->withoutOverlapping()
     ->onOneServer();
 
+// Extra (fora do F1-F9) — rede de segurança dos chunks do assistente de
+// chat: mesmo motivo do comando de embeddings pendentes acima.
+Schedule::command('legislacao:gerar-chunks-pendentes')
+    ->everyFifteenMinutes()
+    ->withoutOverlapping()
+    ->onOneServer();
+
 // F4/F5/F6 — motor de matching: compara publicações novas contra perfis
 // ativos, gera explicação e envia notificações. De 2 em 2 horas (não só à
 // noite) para acompanhar o F1 agora horário; janela de 3h (não as 24h por

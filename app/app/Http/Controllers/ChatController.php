@@ -86,6 +86,20 @@ class ChatController extends Controller
                     'type' => 'erro',
                     'text' => 'Não foi possível gerar uma resposta agora (o assistente de IA está indisponível). Tenta novamente dentro de momentos.',
                 ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)."\n\n";
+            } catch (\Throwable $e) {
+                // Rede de segurança: qualquer exceção não prevista chegar
+                // aqui (headers já enviados, o streaming já começou) NUNCA
+                // pode ser deixada escapar para o handler global do Laravel
+                // — ele tentaria mudar o código HTTP e rebentava com um
+                // fatal "headers already sent" em vez de um erro limpo para
+                // o utilizador. Confirmado ao vivo: foi exatamente isto que
+                // aconteceu antes de OpenAiCompatibleClient::chatStream()
+                // apanhar as suas próprias falhas de leitura do stream.
+                report($e);
+                yield 'data: '.json_encode([
+                    'type' => 'erro',
+                    'text' => 'Ocorreu um erro inesperado a gerar a resposta. Tenta novamente dentro de momentos.',
+                ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)."\n\n";
             }
 
             yield "data: [DONE]\n\n";

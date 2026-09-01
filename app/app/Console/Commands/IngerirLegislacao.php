@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Exceptions\LegalizePtSyncException;
+use App\Jobs\GerarChunksPublicacao;
 use App\Jobs\GerarEmbeddingPublicacao;
 use App\Models\HistoricoAlteracao;
 use App\Models\Publicacao;
@@ -202,6 +203,14 @@ class IngerirLegislacao extends Command
                 $publicacao->processado_em = null;
                 $publicacao->erro_processamento = null;
                 $publicacao->tentativas_embedding = 0;
+
+                // Os chunks (extra, assistente de chat) também ficam
+                // desatualizados — apagados aqui para o
+                // GerarChunksPublicacao (idempotente, salta se já existirem)
+                // os regenerar a partir do texto novo.
+                if ($publicacao->exists) {
+                    $publicacao->chunks()->delete();
+                }
             }
 
             $textoAnterior = $publicacao->exists ? $publicacao->getOriginal('texto_completo') : null;
@@ -213,6 +222,7 @@ class IngerirLegislacao extends Command
                 // por omissão na configuração da fila 'database'), para o
                 // worker nunca ver uma publicação a meio de gravação.
                 GerarEmbeddingPublicacao::dispatch($publicacao->id)->afterCommit();
+                GerarChunksPublicacao::dispatch($publicacao->id)->afterCommit();
             }
 
             if ($textoMudou && $hashAnterior !== null) {

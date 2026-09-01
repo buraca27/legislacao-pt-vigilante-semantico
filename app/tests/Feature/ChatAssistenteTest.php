@@ -1,7 +1,9 @@
 <?php
 
 use App\Models\Publicacao;
+use App\Models\PublicacaoChunk;
 use App\Models\User;
+use App\Services\Chat\LegislacaoChatService;
 use Illuminate\Support\Facades\Http;
 
 function fakeEmbeddingsParaPergunta(array $vetor): void
@@ -11,14 +13,31 @@ function fakeEmbeddingsParaPergunta(array $vetor): void
     ]);
 }
 
+/**
+ * A recuperação de fontes é ao nível do CHUNK, não da publicação inteira
+ * (ver App\Services\Chat\LegislacaoChatService::recuperarFontes) — por isso
+ * os testes precisam de um PublicacaoChunk com o embedding, não só da
+ * Publicacao em si.
+ */
+function criarPublicacaoComChunk(array $atributos, array $vetorEmbedding, ?string $textoChunk = null): Publicacao
+{
+    $publicacao = Publicacao::factory()->create($atributos);
+
+    PublicacaoChunk::create([
+        'publicacao_id' => $publicacao->id,
+        'ordem' => 0,
+        'texto' => $textoChunk ?? $publicacao->texto_completo,
+        'embedding' => $vetorEmbedding,
+    ]);
+
+    return $publicacao;
+}
+
 test('responde com base numa publicação relevante e cita a fonte', function () {
     $vetor = array_fill(0, 768, 0.0);
     $vetor[0] = 1.0;
 
-    $publicacao = Publicacao::factory()->create([
-        'titulo' => 'Lei n.º 45/2018',
-        'embedding' => $vetor,
-    ]);
+    $publicacao = criarPublicacaoComChunk(['titulo' => 'Lei n.º 45/2018'], $vetor);
 
     Http::fake([
         '*/embed' => Http::response(['embedding' => $vetor], 200),
@@ -49,6 +68,56 @@ test('responde com base numa publicação relevante e cita a fonte', function ()
     });
 });
 
+test('usa o texto do chunk relevante como contexto, não o início do documento inteiro', function () {
+    // Simula uma lei longa ("código"): o início do texto completo é só
+    // preâmbulo, o artigo que responde à pergunta está no chunk 2.
+    $vetorPreambulo = array_fill(0, 768, 0.0);
+    $vetorPreambulo[100] = 1.0;
+    $vetorArtigoRelevante = array_fill(0, 768, 0.0);
+    $vetorArtigoRelevante[0] = 1.0;
+
+    $publicacao = Publicacao::factory()->create([
+        'titulo' => 'Decreto-Lei n.º 114/94',
+        'texto_completo' => 'Preâmbulo histórico sem relação direta com a pergunta.',
+    ]);
+
+    PublicacaoChunk::create([
+        'publicacao_id' => $publicacao->id,
+        'ordem' => 0,
+        'texto' => 'Preâmbulo histórico sem relação direta com a pergunta.',
+        'embedding' => $vetorPreambulo,
+    ]);
+    PublicacaoChunk::create([
+        'publicacao_id' => $publicacao->id,
+        'ordem' => 1,
+        'texto' => 'Artigo 121: a idade mínima para conduzir motociclos é 16 anos.',
+        'embedding' => $vetorArtigoRelevante,
+    ]);
+
+    Http::fake([
+        '*/embed' => Http::response(['embedding' => $vetorArtigoRelevante], 200),
+        '*/chat/completions' => Http::response([
+            'choices' => [['message' => ['content' => 'A idade mínima é 16 anos [1].']]],
+        ], 200),
+    ]);
+
+    $user = User::factory()->create();
+    $this->actingAs($user)->postJson('/assistente/perguntar', [
+        'pergunta' => 'A partir de que idade posso conduzir uma mota?',
+    ]);
+
+    Http::assertSent(function ($request) {
+        if (! str_ends_with($request->url(), '/chat/completions')) {
+            return false;
+        }
+
+        $conteudo = $request['messages'][1]['content'];
+
+        return str_contains($conteudo, 'idade mínima para conduzir motociclos')
+            && ! str_contains($conteudo, 'Preâmbulo histórico');
+    });
+});
+
 test('quando não há nenhuma publicação relevante, não chama o LLM e diz que não sabe', function () {
     $vetorPergunta = array_fill(0, 768, 0.0);
     $vetorPergunta[0] = 1.0;
@@ -56,7 +125,7 @@ test('quando não há nenhuma publicação relevante, não chama o LLM e diz que
     $vetorNaoRelacionado = array_fill(0, 768, 0.0);
     $vetorNaoRelacionado[500] = 1.0; // ortogonal ao da pergunta
 
-    Publicacao::factory()->create(['embedding' => $vetorNaoRelacionado]);
+    criarPublicacaoComChunk([], $vetorNaoRelacionado);
 
     fakeEmbeddingsParaPergunta($vetorPergunta);
 
@@ -70,6 +139,26 @@ test('quando não há nenhuma publicação relevante, não chama o LLM e diz que
     expect($response->json('fontes'))->toBe([]);
 
     Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/chat/completions'));
+});
+
+test('publicação sem nenhum chunk (ainda por processar) não aparece nas fontes', function () {
+    $vetorPergunta = array_fill(0, 768, 0.0);
+    $vetorPergunta[0] = 1.0;
+
+    // Tem embedding ao nível do documento (F4), mas nenhum chunk — cenário
+    // real de uma publicação já ingerida mas cujo GerarChunksPublicacao
+    // ainda não correu.
+    Publicacao::factory()->create(['embedding' => $vetorPergunta]);
+
+    fakeEmbeddingsParaPergunta($vetorPergunta);
+
+    $user = User::factory()->create();
+    $response = $this->actingAs($user)->postJson('/assistente/perguntar', [
+        'pergunta' => 'Uma pergunta qualquer sobre legislação.',
+    ]);
+
+    $response->assertOk();
+    expect($response->json('fontes'))->toBe([]);
 });
 
 test('falha do microserviço de embeddings devolve erro claro sem rebentar', function () {
@@ -86,7 +175,7 @@ test('falha do microserviço de embeddings devolve erro claro sem rebentar', fun
 
 test('falha do LLM de chat devolve erro claro sem rebentar', function () {
     $vetor = array_fill(0, 768, 0.5);
-    Publicacao::factory()->create(['embedding' => $vetor]);
+    criarPublicacaoComChunk([], $vetor);
 
     Http::fake([
         '*/embed' => Http::response(['embedding' => $vetor], 200),
@@ -125,10 +214,7 @@ test('a versão em streaming envia primeiro as fontes e depois o texto em pedaç
     $vetor = array_fill(0, 768, 0.0);
     $vetor[0] = 1.0;
 
-    $publicacao = Publicacao::factory()->create([
-        'titulo' => 'Lei n.º 45/2018',
-        'embedding' => $vetor,
-    ]);
+    criarPublicacaoComChunk(['titulo' => 'Lei n.º 45/2018'], $vetor);
 
     $sse = 'data: '.json_encode(['choices' => [['delta' => ['reasoning_content' => 'Hm']]]])."\n\n"
         .'data: '.json_encode(['choices' => [['delta' => ['content' => 'A Lei']]]])."\n\n"
@@ -168,7 +254,7 @@ test('a versão em streaming, sem publicação relevante, envia logo a mensagem 
     $vetorNaoRelacionado = array_fill(0, 768, 0.0);
     $vetorNaoRelacionado[500] = 1.0;
 
-    Publicacao::factory()->create(['embedding' => $vetorNaoRelacionado]);
+    criarPublicacaoComChunk([], $vetorNaoRelacionado);
 
     Http::fake(['*/embed' => Http::response(['embedding' => $vetorPergunta], 200)]);
 
@@ -186,7 +272,7 @@ test('a versão em streaming, sem publicação relevante, envia logo a mensagem 
 
 test('a versão em streaming devolve um evento de erro (não um 503) quando o LLM falha a meio', function () {
     $vetor = array_fill(0, 768, 0.5);
-    Publicacao::factory()->create(['embedding' => $vetor]);
+    criarPublicacaoComChunk([], $vetor);
 
     Http::fake([
         '*/embed' => Http::response(['embedding' => $vetor], 200),
@@ -202,6 +288,34 @@ test('a versão em streaming devolve um evento de erro (não um 503) quando o LL
     // erro vai como evento SSE, não como código de estado HTTP.
     $response->assertOk();
     expect($response->streamedContent())->toContain('"type":"erro"');
+});
+
+test('uma exceção crua e inesperada a meio do streaming vira um evento de erro, não um fatal', function () {
+    // Bug real confirmado ao vivo: uma exceção não prevista (ex.: falha a
+    // ler o corpo do stream do LLM a meio) escapava do generator depois de
+    // os headers já terem sido enviados, e o handler global do Laravel
+    // tentava mudar o código HTTP — "Cannot modify header information",
+    // fatal, sem o utilizador ver nada em vez do banner de erro normal.
+    $geradorQueRebenta = (function () {
+        yield ['type' => 'fontes', 'fontes' => collect()];
+
+        throw new RuntimeException('falha crua e inesperada a meio do stream');
+    })();
+
+    $mock = Mockery::mock(LegislacaoChatService::class);
+    $mock->shouldReceive('perguntarStream')->andReturn($geradorQueRebenta);
+    $this->app->instance(LegislacaoChatService::class, $mock);
+
+    $user = User::factory()->create();
+    $response = $this->actingAs($user)->post('/assistente/perguntar-stream', [
+        'pergunta' => 'Uma pergunta qualquer sobre legislação.',
+    ]);
+
+    $response->assertOk();
+    $corpo = $response->streamedContent();
+
+    expect($corpo)->toContain('"type":"erro"');
+    expect($corpo)->toContain('erro inesperado');
 });
 
 test('o assistente tem rate limit — a 11.ª pergunta no mesmo minuto é rejeitada', function () {

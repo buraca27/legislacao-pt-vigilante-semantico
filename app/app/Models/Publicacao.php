@@ -49,6 +49,11 @@ class Publicacao extends Model
         return $this->hasMany(NotificacaoEnviada::class);
     }
 
+    public function chunks(): HasMany
+    {
+        return $this->hasMany(PublicacaoChunk::class)->orderBy('ordem');
+    }
+
     public function precisaDeEmbedding(): bool
     {
         return is_null($this->processado_em);
