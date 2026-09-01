@@ -42,12 +42,14 @@ export default function AuthenticatedLayout({ header, children }) {
                                 >
                                     Legislação
                                 </NavLink>
-                                <NavLink
-                                    href={route('metricas.index')}
-                                    active={route().current('metricas.*')}
-                                >
-                                    Métricas
-                                </NavLink>
+                                {user.is_admin && (
+                                    <NavLink
+                                        href={route('metricas.index')}
+                                        active={route().current('metricas.*')}
+                                    >
+                                        Métricas
+                                    </NavLink>
+                                )}
                                 <NavLink
                                     href={route('chat.index')}
                                     active={route().current('chat.*')}
@@ -170,12 +172,14 @@ export default function AuthenticatedLayout({ header, children }) {
                         >
                             Legislação
                         </ResponsiveNavLink>
-                        <ResponsiveNavLink
-                            href={route('metricas.index')}
-                            active={route().current('metricas.*')}
-                        >
-                            Métricas
-                        </ResponsiveNavLink>
+                        {user.is_admin && (
+                            <ResponsiveNavLink
+                                href={route('metricas.index')}
+                                active={route().current('metricas.*')}
+                            >
+                                Métricas
+                            </ResponsiveNavLink>
+                        )}
                         <ResponsiveNavLink
                             href={route('chat.index')}
                             active={route().current('chat.*')}

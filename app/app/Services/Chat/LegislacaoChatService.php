@@ -31,20 +31,21 @@ class LegislacaoChatService
     ) {}
 
     /**
+     * @param  list<array{autor: string, texto: string}>  $historico  Trocas anteriores da mesma conversa, mais antiga primeiro (ver PerguntarChatRequest para os limites de tamanho).
      * @return array{resposta: string, fontes: Collection<int, Publicacao>}
      *
      * @throws EmbeddingsServiceException
      * @throws ChatLlmException
      */
-    public function perguntar(string $pergunta): array
+    public function perguntar(string $pergunta, array $historico = []): array
     {
-        $fontes = $this->recuperarFontes($pergunta);
+        $fontes = $this->recuperarFontes($pergunta, $historico);
 
         if ($fontes->isEmpty()) {
             return ['resposta' => self::SEM_RESULTADOS, 'fontes' => collect()];
         }
 
-        $resposta = $this->llm->chat($this->construirMensagens($pergunta, $fontes));
+        $resposta = $this->llm->chat($this->construirMensagens($pergunta, $fontes, $historico));
 
         return ['resposta' => $resposta, 'fontes' => $fontes];
     }
@@ -59,14 +60,15 @@ class LegislacaoChatService
      * - ['type' => 'reasoning', 'text' => string]                 (0+, raciocínio interno do modelo, se o expuser)
      * - ['type' => 'content', 'text' => string]                   (0+, texto da resposta em si)
      *
+     * @param  list<array{autor: string, texto: string}>  $historico  Trocas anteriores da mesma conversa, mais antiga primeiro.
      * @return \Generator<array{type: string, fontes?: Collection<int, Publicacao>, text?: string}>
      *
      * @throws EmbeddingsServiceException
      * @throws ChatLlmException
      */
-    public function perguntarStream(string $pergunta): \Generator
+    public function perguntarStream(string $pergunta, array $historico = []): \Generator
     {
-        $fontes = $this->recuperarFontes($pergunta);
+        $fontes = $this->recuperarFontes($pergunta, $historico);
 
         yield ['type' => 'fontes', 'fontes' => $fontes];
 
@@ -76,7 +78,7 @@ class LegislacaoChatService
             return;
         }
 
-        yield from $this->llm->chatStream($this->construirMensagens($pergunta, $fontes));
+        yield from $this->llm->chatStream($this->construirMensagens($pergunta, $fontes, $historico));
     }
 
     /**
@@ -92,13 +94,14 @@ class LegislacaoChatService
      * Publicações sem nenhum chunk (ainda por processar — ver
      * `legislacao:gerar-chunks-pendentes`) não aparecem aqui.
      *
+     * @param  list<array{autor: string, texto: string}>  $historico
      * @return Collection<int, Publicacao>
      *
      * @throws EmbeddingsServiceException
      */
-    private function recuperarFontes(string $pergunta): Collection
+    private function recuperarFontes(string $pergunta, array $historico = []): Collection
     {
-        $vetor = $this->embeddings->embed($pergunta, 'query')['embedding'];
+        $vetor = $this->embeddings->embed($this->textoParaRecuperacao($pergunta, $historico), 'query')['embedding'];
         $maxFontes = (int) config('legislacao.chat.max_fontes');
         $threshold = (float) config('legislacao.chat.threshold_minimo');
 
@@ -139,10 +142,36 @@ class LegislacaoChatService
     }
 
     /**
+     * Uma pergunta de seguimento ("e essa lei, quando entrou em vigor?")
+     * não tem, sozinha, semântica suficiente para a pesquisa vetorial
+     * encontrar a lei certa — a entidade concreta pode estar só na última
+     * troca da conversa (frequentemente na PRÓPRIA resposta do
+     * assistente, que costuma nomear a lei; por isso entra aqui, não só a
+     * pergunta anterior do utilizador). Junta-se essa última troca ao
+     * texto da pergunta antes de o embutir; `mb_substr` com início
+     * negativo mantém o FIM da string se ultrapassar o limite — prioriza
+     * a pergunta atual sobre contexto mais antigo.
+     *
+     * @param  list<array{autor: string, texto: string}>  $historico
+     */
+    private function textoParaRecuperacao(string $pergunta, array $historico): string
+    {
+        if ($historico === []) {
+            return $pergunta;
+        }
+
+        $ultimaTroca = array_slice($historico, -2);
+        $contextoRecente = implode(' ', array_column($ultimaTroca, 'texto'));
+
+        return mb_substr(trim("{$contextoRecente} {$pergunta}"), -1500);
+    }
+
+    /**
      * @param  Collection<int, Publicacao>  $fontes
+     * @param  list<array{autor: string, texto: string}>  $historico
      * @return list<array{role: string, content: string}>
      */
-    private function construirMensagens(string $pergunta, Collection $fontes): array
+    private function construirMensagens(string $pergunta, Collection $fontes, array $historico = []): array
     {
         // trecho_relevante é o texto do chunk que fez esta publicação
         // aparecer nas fontes (ver recuperarFontes) — não o início do
@@ -157,15 +186,25 @@ class LegislacaoChatService
             ))
             ->implode("\n\n---\n\n");
 
-        return [
+        $mensagens = [
             [
                 'role' => 'system',
-                'content' => 'És um assistente que responde a perguntas sobre legislação portuguesa, com base APENAS nos excertos de diplomas fornecidos pelo utilizador. Lê todos os excertos antes de responder — a resposta pode estar espalhada por mais do que um diploma (ex.: uma lei-base e um decreto-lei que a altera), por isso cruza a informação entre eles em vez de olhar só para o primeiro. Se, mesmo assim, a resposta não estiver claramente nos excertos, diz que não tens essa informação disponível no sistema em vez de inventar. Responde em português europeu, de forma clara, direta e sem introduções desnecessárias. Quando usares um excerto, refere o número entre parêntesis retos, ex.: [1]. Se pensares em voz alta antes de responder, faz esse raciocínio também em português europeu, nunca em inglês.',
-            ],
-            [
-                'role' => 'user',
-                'content' => "Excertos de legislação disponíveis no sistema:\n\n{$contexto}\n\n---\n\nPergunta: {$pergunta}",
+                'content' => 'És um assistente que responde a perguntas sobre legislação portuguesa, com base APENAS nos excertos de diplomas fornecidos pelo utilizador. Lê todos os excertos antes de responder — a resposta pode estar espalhada por mais do que um diploma (ex.: uma lei-base e um decreto-lei que a altera), por isso cruza a informação entre eles em vez de olhar só para o primeiro. Se, mesmo assim, a resposta não estiver claramente nos excertos, diz que não tens essa informação disponível no sistema em vez de inventar. Responde em português europeu, de forma clara, direta e sem introduções desnecessárias. Quando usares um excerto, refere o número entre parêntesis retos, ex.: [1]. Se pensares em voz alta antes de responder, faz esse raciocínio também em português europeu, nunca em inglês. Podes receber mensagens anteriores desta mesma conversa antes da pergunta atual — usa-as só para perceber a perguntas de seguimento (ex.: "e essa lei, quando entrou em vigor?"), mas a resposta continua a ter de se basear apenas nos excertos fornecidos agora, não no que foi dito antes.',
             ],
         ];
+
+        foreach ($historico as $turno) {
+            $mensagens[] = [
+                'role' => $turno['autor'] === 'utilizador' ? 'user' : 'assistant',
+                'content' => $turno['texto'],
+            ];
+        }
+
+        $mensagens[] = [
+            'role' => 'user',
+            'content' => "Excertos de legislação disponíveis no sistema:\n\n{$contexto}\n\n---\n\nPergunta: {$pergunta}",
+        ];
+
+        return $mensagens;
     }
 }

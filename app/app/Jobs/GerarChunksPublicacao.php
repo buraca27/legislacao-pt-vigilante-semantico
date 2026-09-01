@@ -25,12 +25,18 @@ use Throwable;
  * Idempotente como GerarEmbeddingPublicacao: se a publicação já tem chunks,
  * não repete o trabalho (nem a chamada ao microserviço, que é o custo
  * real). Tudo dentro de uma transação — uma falha a meio (ex.: microserviço
- * cai no 3º de 10 chunks) não deixa um conjunto parcial de chunks para
+ * cai a meio de um lote) não deixa um conjunto parcial de chunks para
  * trás; o job falha por completo e a fila tenta de novo.
  */
 class GerarChunksPublicacao implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
+
+    // Tem de bater certo com MAX_BATCH_SIZE em embeddings-service/app/main.py
+    // — diplomas muito longos (códigos) podem ter mais chunks do que isto
+    // (o Código da Estrada, por exemplo, teve 53), por isso os chunks de UMA
+    // publicação podem precisar de vários pedidos em lote, não só um.
+    private const TAMANHO_LOTE = 64;
 
     public int $tries = 3;
 
@@ -61,15 +67,20 @@ class GerarChunksPublicacao implements ShouldQueue
 
         try {
             DB::transaction(function () use ($publicacao, $pedacos, $client) {
-                foreach ($pedacos as $indice => $texto) {
-                    $resultado = $client->embed($texto, 'passage');
+                $indiceGlobal = 0;
 
-                    PublicacaoChunk::create([
-                        'publicacao_id' => $publicacao->id,
-                        'ordem' => $indice,
-                        'texto' => $texto,
-                        'embedding' => $resultado['embedding'],
-                    ]);
+                foreach (array_chunk($pedacos, self::TAMANHO_LOTE) as $lote) {
+                    $resultado = $client->embedBatch($lote, 'passage');
+
+                    foreach ($lote as $posicaoNoLote => $texto) {
+                        PublicacaoChunk::create([
+                            'publicacao_id' => $publicacao->id,
+                            'ordem' => $indiceGlobal,
+                            'texto' => $texto,
+                            'embedding' => $resultado['embeddings'][$posicaoNoLote],
+                        ]);
+                        $indiceGlobal++;
+                    }
                 }
             });
         } catch (EmbeddingsServiceException $e) {

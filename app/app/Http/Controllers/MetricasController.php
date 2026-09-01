@@ -7,9 +7,8 @@ use Inertia\Inertia;
 use Inertia\Response;
 
 /**
- * F9 — observabilidade. Não há sistema de papéis/admin nesta versão (ver
- * README, "Limitações conhecidas"); a página fica acessível a qualquer
- * utilizador autenticado, não só a administradores.
+ * F9 — observabilidade. Restrita a administradores (ver rota em
+ * routes/web.php, middleware 'admin' -> App\Http\Middleware\EnsureUserIsAdmin).
  */
 class MetricasController extends Controller
 {

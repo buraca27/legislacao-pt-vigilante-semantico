@@ -118,6 +118,97 @@ test('usa o texto do chunk relevante como contexto, não o início do documento 
     });
 });
 
+test('inclui o histórico da conversa como mensagens anteriores para o LLM', function () {
+    $vetor = array_fill(0, 768, 0.0);
+    $vetor[0] = 1.0;
+
+    criarPublicacaoComChunk(['titulo' => 'Lei n.º 45/2018'], $vetor);
+
+    Http::fake([
+        '*/embed' => Http::response(['embedding' => $vetor], 200),
+        '*/chat/completions' => Http::response([
+            'choices' => [['message' => ['content' => 'Entrou em vigor no dia seguinte à publicação [1].']]],
+        ], 200),
+    ]);
+
+    $user = User::factory()->create();
+    $this->actingAs($user)->postJson('/assistente/perguntar', [
+        'pergunta' => 'E essa lei, quando entrou em vigor?',
+        'historico' => [
+            ['autor' => 'utilizador', 'texto' => 'O que regula a atividade de TVDE em Portugal?'],
+            ['autor' => 'assistente', 'texto' => 'A Lei n.º 45/2018 regula a atividade de TVDE [1].'],
+        ],
+    ]);
+
+    Http::assertSent(function ($request) {
+        if (! str_ends_with($request->url(), '/chat/completions')) {
+            return false;
+        }
+
+        $mensagens = $request['messages'];
+
+        // system, depois o par histórico (user/assistant), depois a
+        // pergunta atual com os excertos.
+        return $mensagens[1]['role'] === 'user'
+            && $mensagens[1]['content'] === 'O que regula a atividade de TVDE em Portugal?'
+            && $mensagens[2]['role'] === 'assistant'
+            && $mensagens[2]['content'] === 'A Lei n.º 45/2018 regula a atividade de TVDE [1].'
+            && $mensagens[3]['role'] === 'user'
+            && str_contains($mensagens[3]['content'], 'E essa lei, quando entrou em vigor?');
+    });
+});
+
+test('o histórico entra na recuperação semântica, não só no prompt final', function () {
+    $vetor = array_fill(0, 768, 0.5);
+    criarPublicacaoComChunk([], $vetor);
+
+    Http::fake([
+        '*/embed' => Http::response(['embedding' => $vetor], 200),
+        '*/chat/completions' => Http::response(['choices' => [['message' => ['content' => 'ok']]]], 200),
+    ]);
+
+    $user = User::factory()->create();
+    $this->actingAs($user)->postJson('/assistente/perguntar', [
+        'pergunta' => 'quando entrou em vigor?',
+        'historico' => [
+            ['autor' => 'utilizador', 'texto' => 'O que regula a atividade de TVDE em Portugal?'],
+        ],
+    ]);
+
+    Http::assertSent(function ($request) {
+        if (! str_ends_with($request->url(), '/embed') || $request['type'] !== 'query') {
+            return false;
+        }
+
+        // O texto embutido para a pesquisa combina o histórico recente com
+        // a pergunta atual, não só "quando entrou em vigor?" isolado.
+        return str_contains($request['text'], 'TVDE') && str_contains($request['text'], 'quando entrou em vigor');
+    });
+});
+
+test('historico é validado: rejeita mais de 8 mensagens', function () {
+    $user = User::factory()->create();
+    $historicoDemasiadoGrande = array_fill(0, 9, ['autor' => 'utilizador', 'texto' => 'x']);
+
+    $response = $this->actingAs($user)->postJson('/assistente/perguntar', [
+        'pergunta' => 'Uma pergunta qualquer sobre legislação.',
+        'historico' => $historicoDemasiadoGrande,
+    ]);
+
+    $response->assertStatus(422);
+});
+
+test('historico é validado: rejeita um autor desconhecido', function () {
+    $user = User::factory()->create();
+
+    $response = $this->actingAs($user)->postJson('/assistente/perguntar', [
+        'pergunta' => 'Uma pergunta qualquer sobre legislação.',
+        'historico' => [['autor' => 'sistema', 'texto' => 'x']],
+    ]);
+
+    $response->assertStatus(422);
+});
+
 test('quando não há nenhuma publicação relevante, não chama o LLM e diz que não sabe', function () {
     $vetorPergunta = array_fill(0, 768, 0.0);
     $vetorPergunta[0] = 1.0;

@@ -17,10 +17,22 @@ function criarPublicacaoProcessada(array $overrides = []): Publicacao
     ], $overrides));
 }
 
-test('gera um chunk por parágrafo curto e guarda o embedding de cada um', function () {
+/**
+ * O microserviço devolve um embedding por texto do lote — a fake precisa
+ * de responder com o mesmo número de embeddings que texts recebidos, daí
+ * ser uma closure e não uma resposta estática.
+ */
+function fakeEmbedBatch(): void
+{
     Http::fake([
-        '*/embed' => Http::response(['embedding' => array_fill(0, 768, 0.01)], 200),
+        '*/embed-batch' => fn ($request) => Http::response([
+            'embeddings' => array_fill(0, count($request['texts']), array_fill(0, 768, 0.01)),
+        ], 200),
     ]);
+}
+
+test('gera um chunk por parágrafo curto e guarda o embedding de cada um', function () {
+    fakeEmbedBatch();
 
     $publicacao = criarPublicacaoProcessada([
         'texto_completo' => "Artigo 1.º\n\nPrimeira disposição.\n\nArtigo 2.º\n\nSegunda disposição.",
@@ -36,13 +48,11 @@ test('gera um chunk por parágrafo curto e guarda o embedding de cada um', funct
     expect($chunks)->toHaveCount(1); // texto curto cabe tudo num só chunk
     expect($chunks[0]->embedding->toArray())->toHaveCount(768);
 
-    Http::assertSent(fn ($request) => str_ends_with($request->url(), '/embed') && $request['type'] === 'passage');
+    Http::assertSent(fn ($request) => str_ends_with($request->url(), '/embed-batch') && $request['type'] === 'passage');
 });
 
-test('lei longa fica em vários chunks, cada um com o seu próprio embedding', function () {
-    Http::fake([
-        '*/embed' => Http::response(['embedding' => array_fill(0, 768, 0.01)], 200),
-    ]);
+test('lei longa fica em vários chunks, todos pedidos num único lote', function () {
+    fakeEmbedBatch();
 
     $paragrafos = array_fill(0, 6, str_repeat('Texto de artigo longo. ', 150)); // ~3450 chars cada
     $publicacao = criarPublicacaoProcessada([
@@ -58,10 +68,36 @@ test('lei longa fica em vários chunks, cada um com o seu próprio embedding', f
 
     expect(count($chunks))->toBeGreaterThan(1);
     expect($chunks->pluck('ordem')->all())->toBe(range(0, count($chunks) - 1));
+
+    // Menos de 64 chunks (o limite de lote) -> um único pedido HTTP, não um
+    // pedido por chunk. É este o ganho de performance do batch.
+    Http::assertSentCount(1);
+});
+
+test('lei muito longa (mais de 64 chunks) é pedida em vários lotes', function () {
+    fakeEmbedBatch();
+
+    // 70 parágrafos que não cabem juntos no limite de 2500 chars do
+    // TextChunker -> 70 chunks -> 2 lotes (64 + 6).
+    $paragrafos = array_fill(0, 70, str_repeat('x', 2400));
+    $publicacao = criarPublicacaoProcessada([
+        'texto_completo' => implode("\n\n", $paragrafos),
+    ]);
+
+    (new GerarChunksPublicacao($publicacao->id))->handle(
+        app(EmbeddingsClient::class),
+        app(TextChunker::class),
+    );
+
+    $chunks = PublicacaoChunk::where('publicacao_id', $publicacao->id)->orderBy('ordem')->get();
+
+    expect($chunks)->toHaveCount(70);
+    expect($chunks->pluck('ordem')->all())->toBe(range(0, 69));
+    Http::assertSentCount(2);
 });
 
 test('publicação já com chunks não é reprocessada (job duplicado é inofensivo)', function () {
-    Http::fake(['*/embed' => Http::response(['embedding' => array_fill(0, 768, 0.01)], 200)]);
+    fakeEmbedBatch();
 
     $publicacao = criarPublicacaoProcessada();
     PublicacaoChunk::create([
@@ -80,14 +116,17 @@ test('publicação já com chunks não é reprocessada (job duplicado é inofens
     expect(PublicacaoChunk::where('publicacao_id', $publicacao->id)->count())->toBe(1);
 });
 
-test('falha do microserviço a meio não deixa chunks parciais para trás', function () {
-    // Primeira chamada ok, segunda falha — sem transação, ficaria 1 chunk
-    // órfão sem os restantes.
+test('falha do microserviço a meio (no 2.º lote) não deixa chunks parciais para trás', function () {
+    // Primeiro lote (64 chunks, o tamanho máximo de lote) ok, segundo lote
+    // (6 chunks) falha — sem transação, ficariam 64 chunks órfãos sem os
+    // restantes 6. fakeSequence() só aceita corpos estáticos (não uma
+    // closure como Http::fake()), por isso o tamanho do 1.º lote está
+    // fixo em 64 — tem de bater certo com GerarChunksPublicacao::TAMANHO_LOTE.
     Http::fakeSequence()
-        ->push(['embedding' => array_fill(0, 768, 0.01)], 200)
+        ->push(['embeddings' => array_fill(0, 64, array_fill(0, 768, 0.01))], 200)
         ->push(null, 503);
 
-    $paragrafos = array_fill(0, 6, str_repeat('Texto de artigo longo. ', 150));
+    $paragrafos = array_fill(0, 70, str_repeat('x', 2400));
     $publicacao = criarPublicacaoProcessada([
         'texto_completo' => implode("\n\n", $paragrafos),
     ]);
@@ -112,6 +151,22 @@ test('publicação sem texto não gera chunks nem chama o microserviço', functi
 
     Http::assertNothingSent();
     expect(PublicacaoChunk::where('publicacao_id', $publicacao->id)->count())->toBe(0);
+});
+
+test('EmbeddingsClient::embedBatch rejeita resposta malformada (sem o campo embeddings)', function () {
+    Http::fake(['*/embed-batch' => Http::response(['isto' => 'não tem o campo embeddings'], 200)]);
+
+    expect(fn () => app(EmbeddingsClient::class)->embedBatch(['a', 'b'], 'passage'))
+        ->toThrow(EmbeddingsServiceException::class);
+});
+
+test('EmbeddingsClient::embedBatch rejeita resposta com número de embeddings diferente do pedido', function () {
+    Http::fake(['*/embed-batch' => Http::response([
+        'embeddings' => [array_fill(0, 768, 0.1)], // só 1, para 2 textos pedidos
+    ], 200)]);
+
+    expect(fn () => app(EmbeddingsClient::class)->embedBatch(['a', 'b'], 'passage'))
+        ->toThrow(EmbeddingsServiceException::class);
 });
 
 test('comando de sweep despacha só publicações processadas sem nenhum chunk', function () {

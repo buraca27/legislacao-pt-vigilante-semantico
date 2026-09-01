@@ -25,7 +25,7 @@ class ChatController extends Controller
     public function perguntar(PerguntarChatRequest $request, LegislacaoChatService $chat): JsonResponse
     {
         try {
-            $resultado = $chat->perguntar($request->validated('pergunta'));
+            $resultado = $chat->perguntar($request->validated('pergunta'), $request->validated('historico', []));
         } catch (EmbeddingsServiceException $e) {
             return response()->json([
                 'erro' => 'Não foi possível processar a pergunta agora (serviço de embeddings indisponível). Tenta novamente dentro de momentos.',
@@ -58,10 +58,11 @@ class ChatController extends Controller
     public function perguntarStream(PerguntarChatRequest $request, LegislacaoChatService $chat): StreamedResponse
     {
         $pergunta = $request->validated('pergunta');
+        $historico = $request->validated('historico', []);
 
-        return response()->stream(function () use ($pergunta, $chat) {
+        return response()->stream(function () use ($pergunta, $historico, $chat) {
             try {
-                foreach ($chat->perguntarStream($pergunta) as $evento) {
+                foreach ($chat->perguntarStream($pergunta, $historico) as $evento) {
                     if ($evento['type'] === 'fontes') {
                         $evento = [
                             'type' => 'fontes',

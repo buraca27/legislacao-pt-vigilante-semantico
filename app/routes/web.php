@@ -36,7 +36,9 @@ Route::middleware('auth')->group(function () {
     Route::get('/legislacao/{publicacao}', [LegislacaoController::class, 'show'])->name('legislacao.show');
     Route::post('/legislacao/{publicacao}/historico-completo', [LegislacaoController::class, 'carregarHistoricoCompleto'])->name('legislacao.historico-completo');
 
-    Route::get('/metricas', [MetricasController::class, 'index'])->name('metricas.index');
+    Route::get('/metricas', [MetricasController::class, 'index'])
+        ->middleware('admin')
+        ->name('metricas.index');
 
     Route::get('/assistente', [ChatController::class, 'index'])->name('chat.index');
     Route::middleware('throttle:chat')->group(function () {

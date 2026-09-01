@@ -76,6 +76,17 @@ export default function Index() {
         if (pergunta.trim().length < 5 || aEnviar) return;
 
         const perguntaAtual = pergunta.trim();
+
+        // Últimas trocas desta conversa (autor + texto só, sem fontes nem
+        // raciocínio) — o backend usa isto para perguntas de seguimento
+        // como "e essa lei, quando entrou em vigor?". Cap de 8 imposto
+        // aqui e também no PerguntarChatRequest (o servidor nunca confia
+        // só no que o cliente diz que está a mandar).
+        const historico = mensagens
+            .filter((m) => m.texto.trim() !== '')
+            .slice(-8)
+            .map((m) => ({ autor: m.autor, texto: m.texto }));
+
         // Uma pergunta nova do próprio utilizador desce sempre para o fundo,
         // independentemente de onde estava o scroll antes.
         estaNoFundoRef.current = true;
@@ -97,7 +108,7 @@ export default function Index() {
                     Accept: 'text/event-stream',
                     'X-XSRF-TOKEN': lerCookie('XSRF-TOKEN'),
                 },
-                body: JSON.stringify({ pergunta: perguntaAtual }),
+                body: JSON.stringify({ pergunta: perguntaAtual, historico }),
             });
 
             if (!response.ok) {

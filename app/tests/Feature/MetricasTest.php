@@ -10,8 +10,40 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 
+test('um utilizador normal não consegue aceder à página de métricas', function () {
+    $user = User::factory()->create(['is_admin' => false]);
+
+    $response = $this->actingAs($user)->get(route('metricas.index'));
+
+    $response->assertForbidden();
+});
+
+test('um administrador consegue aceder à página de métricas', function () {
+    $user = User::factory()->create(['is_admin' => true]);
+
+    $response = $this->actingAs($user)->get(route('metricas.index'));
+
+    $response->assertOk();
+});
+
+test('comando user:tornar-admin promove e depois revoga', function () {
+    $user = User::factory()->create(['is_admin' => false]);
+
+    Artisan::call('user:tornar-admin', ['email' => $user->email]);
+    expect($user->refresh()->is_admin)->toBeTrue();
+
+    Artisan::call('user:tornar-admin', ['email' => $user->email, '--revogar' => true]);
+    expect($user->refresh()->is_admin)->toBeFalse();
+});
+
+test('comando user:tornar-admin falha com um email desconhecido', function () {
+    $codigo = Artisan::call('user:tornar-admin', ['email' => 'nao-existe@example.com']);
+
+    expect($codigo)->not->toBe(0);
+});
+
 test('página de métricas trata o estado vazio', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['is_admin' => true]);
 
     $response = $this->actingAs($user)->get(route('metricas.index'));
 
@@ -62,7 +94,7 @@ test('as métricas refletem números reais dos jobs, não valores fixos', functi
 });
 
 test('página de métricas mostra os números guardados', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['is_admin' => true]);
     MetricaProcessamento::create([
         'data' => '2024-05-10',
         'publicacoes_processadas' => 7,

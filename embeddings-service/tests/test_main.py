@@ -69,6 +69,42 @@ def test_embed_rejects_missing_fields(client_without_model):
     assert response.status_code == 422
 
 
+def test_embed_batch_returns_503_when_model_not_loaded(client_without_model):
+    response = client_without_model.post(
+        "/embed-batch", json={"texts": ["Código do Trabalho", "Código Civil"], "type": "passage"}
+    )
+    assert response.status_code == 503
+
+
+def test_embed_batch_rejects_empty_list(client_without_model):
+    response = client_without_model.post("/embed-batch", json={"texts": [], "type": "passage"})
+    assert response.status_code == 422
+
+
+def test_embed_batch_rejects_lote_maior_que_o_limite(client_without_model):
+    from app.main import MAX_BATCH_SIZE
+
+    response = client_without_model.post(
+        "/embed-batch",
+        json={"texts": ["texto"] * (MAX_BATCH_SIZE + 1), "type": "passage"},
+    )
+    assert response.status_code == 422
+
+
+def test_embed_batch_rejects_texto_vazio_dentro_do_lote(client_without_model):
+    response = client_without_model.post(
+        "/embed-batch", json={"texts": ["texto válido", ""], "type": "passage"}
+    )
+    assert response.status_code == 422
+
+
+def test_embed_batch_rejects_invalid_type(client_without_model):
+    response = client_without_model.post(
+        "/embed-batch", json={"texts": ["algo"], "type": "documento"}
+    )
+    assert response.status_code == 422
+
+
 @pytest.mark.slow
 def test_semantic_similarity_with_real_model():
     """Caso de sucesso e caso de "falha" (baixa similaridade) com o modelo real."""
@@ -105,6 +141,36 @@ def test_semantic_similarity_with_real_model():
             f"esperado que a lei sobre TVDE fosse mais próxima do perfil TVDE do que a portaria de "
             f"habitação, mas obteve-se {sim_relacionada=} <= {sim_nao_relacionada=}"
         )
+
+
+@pytest.mark.slow
+def test_embed_batch_matches_individual_calls_with_real_model():
+    """O ponto do batch é performance (menos overhead HTTP + encode() em
+    lote), não um resultado diferente — cada embedding do lote tem de ser
+    (praticamente) idêntico ao mesmo texto pedido individualmente a
+    /embed. "Praticamente" porque normalize_embeddings faz operações em
+    ponto flutuante cuja ordem pode diferir ligeiramente entre um lote e
+    chamadas separadas.
+    """
+    with TestClient(app) as client:
+        textos = [
+            "Decreto-Lei que regula o transporte individual e remunerado de passageiros.",
+            "Portaria que fixa o valor da renda apoiada para habitação social.",
+        ]
+
+        individuais = [
+            client.post("/embed", json={"text": t, "type": "passage"}).json()["embedding"]
+            for t in textos
+        ]
+
+        resposta_lote = client.post("/embed-batch", json={"texts": textos, "type": "passage"})
+        assert resposta_lote.status_code == 200
+        lote = resposta_lote.json()["embeddings"]
+
+        assert len(lote) == len(textos)
+        for individual, do_lote in zip(individuais, lote):
+            similaridade = _cosine_similarity(individual, do_lote)
+            assert similaridade > 0.999, f"esperado quase-idêntico, obteve-se {similaridade=}"
 
 
 def _cosine_similarity(a: list[float], b: list[float]) -> float:

@@ -22,7 +22,7 @@ from contextlib import asynccontextmanager
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("embeddings-service")
@@ -30,6 +30,12 @@ logger = logging.getLogger("embeddings-service")
 MODEL_NAME = "intfloat/multilingual-e5-base"
 EMBEDDING_DIMENSIONS = 768
 MAX_CHARS = 20_000  # limite defensivo: publicações completas podem ser longas.
+
+# Um chunk de lei longa (App\Services\Chunking\TextChunker do lado Laravel)
+# ronda os 2500 caracteres; 64 por pedido é um equilíbrio entre reduzir a
+# sobrecarga de rede/HTTP (o motivo de existir este endpoint) e não deixar
+# um único pedido bloqueado tempo demais nem o payload demasiado grande.
+MAX_BATCH_SIZE = 64
 
 _model_holder: dict = {"model": None, "load_error": None}
 
@@ -85,6 +91,30 @@ class EmbedResponse(BaseModel):
     model: str
 
 
+class EmbedBatchRequest(BaseModel):
+    texts: list[str] = Field(..., min_length=1, max_length=MAX_BATCH_SIZE)
+    type: Literal["query", "passage"] = Field(
+        ...,
+        description="Aplica-se a TODOS os textos do lote — não há mistura de tipos num só pedido.",
+    )
+
+    @field_validator("texts")
+    @classmethod
+    def cada_texto_dentro_do_limite(cls, texts: list[str]) -> list[str]:
+        for texto in texts:
+            if not (1 <= len(texto) <= MAX_CHARS):
+                raise ValueError(
+                    f"cada texto do lote tem de ter entre 1 e {MAX_CHARS} caracteres (um tinha {len(texto)})"
+                )
+        return texts
+
+
+class EmbedBatchResponse(BaseModel):
+    embeddings: list[list[float]]
+    dimensions: int
+    model: str
+
+
 class HealthResponse(BaseModel):
     status: Literal["ok", "degraded"]
     model_loaded: bool
@@ -136,3 +166,44 @@ def embed(payload: EmbedRequest) -> EmbedResponse:
         )
 
     return EmbedResponse(embedding=embedding_list, dimensions=len(embedding_list), model=MODEL_NAME)
+
+
+@app.post("/embed-batch", response_model=EmbedBatchResponse)
+def embed_batch(payload: EmbedBatchRequest) -> EmbedBatchResponse:
+    """Gera vários embeddings numa só chamada — pensado para o cliente
+    Laravel enviar todos os chunks de UMA publicação de uma vez
+    (App\\Jobs\\GerarChunksPublicacao), em vez de um pedido HTTP por chunk.
+    `model.encode()` do sentence-transformers já processa listas em lote
+    internamente, por isso isto não é só menos overhead de rede — é
+    também mais rápido a codificar em si.
+    """
+    model = _model_holder["model"]
+    if model is None:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Modelo ainda não disponível: {_model_holder['load_error'] or 'a carregar'}",
+        )
+
+    prefixed_texts = [f"{payload.type}: {texto.strip()}" for texto in payload.texts]
+
+    try:
+        started = time.monotonic()
+        vectors = model.encode(prefixed_texts, normalize_embeddings=True)
+        elapsed_ms = (time.monotonic() - started) * 1000
+        logger.info(
+            "Lote de %d embeddings gerado em %.1fms (tipo=%s)",
+            len(payload.texts), elapsed_ms, payload.type,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Falha ao gerar lote de embeddings: %s", exc)
+        raise HTTPException(status_code=500, detail="Falha ao gerar embeddings em lote") from exc
+
+    embeddings_list = [vetor.tolist() for vetor in vectors]
+    for embedding in embeddings_list:
+        if len(embedding) != EMBEDDING_DIMENSIONS:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Dimensão inesperada do embedding: {len(embedding)} (esperado {EMBEDDING_DIMENSIONS})",
+            )
+
+    return EmbedBatchResponse(embeddings=embeddings_list, dimensions=EMBEDDING_DIMENSIONS, model=MODEL_NAME)

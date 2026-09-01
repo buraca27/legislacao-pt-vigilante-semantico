@@ -15,6 +15,14 @@ class PerguntarChatRequest extends FormRequest
     {
         return [
             'pergunta' => ['required', 'string', 'min:5', 'max:500'],
+            // Histórico da conversa (extra, fora do F1-F9): 8 mensagens =
+            // 4 trocas pergunta/resposta. Limite imposto aqui, não só
+            // confiado no frontend — evita um pedido malicioso a inflar o
+            // contexto enviado ao LLM (tempo de resposta e custo de
+            // tokens) com um histórico artificialmente grande.
+            'historico' => ['sometimes', 'array', 'max:8'],
+            'historico.*.autor' => ['required', 'string', 'in:utilizador,assistente'],
+            'historico.*.texto' => ['required', 'string', 'max:2000'],
         ];
     }
 }
