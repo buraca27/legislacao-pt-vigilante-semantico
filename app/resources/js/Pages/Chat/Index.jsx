@@ -180,7 +180,11 @@ export default function Index() {
 
                                     {m.fontes && m.fontes.length > 0 && (
                                         <div className="mt-2 space-y-1 border-t border-gray-300 pt-2">
-                                            {m.fontes.map((f) => (
+                                            {/* O índice (1-based) tem de bater certo com as
+                                                referências [1], [2]... que o próprio prompt manda
+                                                o modelo usar (LegislacaoChatService::construirMensagens),
+                                                pela mesma ordem em que as fontes chegam aqui. */}
+                                            {m.fontes.map((f, i) => (
                                                 <Link
                                                     key={f.id}
                                                     href={route(
@@ -189,7 +193,7 @@ export default function Index() {
                                                     )}
                                                     className="block text-xs text-indigo-600 hover:underline"
                                                 >
-                                                    {f.titulo} (
+                                                    [{i + 1}] {f.titulo} (
                                                     {Math.round(
                                                         f.score_similaridade *
                                                             100,
