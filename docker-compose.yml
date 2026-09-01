@@ -51,7 +51,23 @@ services:
     build:
       context: .
       dockerfile: docker/php/Dockerfile
-    command: php artisan queue:work --tries=3 --backoff=30 --max-time=3600
+    # --memory=896: por baixo do memory_limit do PHP (1024M, ver
+    # docker/php/Dockerfile) — deixa o worker parar-se sozinho de forma
+    # controlada (Docker reinicia-o limpo) em vez de bater no limite duro
+    # do PHP a meio de um documento gigante.
+    #
+    # --timeout=1800: bug real — Illuminate\Queue\Jobs\Job::timeout() lê o
+    # timeout do PRÓPRIO PAYLOAD serializado no despacho, não da classe
+    # atual; ->timeout no GerarChunksPublicacao só afeta jobs despachados
+    # DEPOIS de essa propriedade existir. Dezenas de milhares de jobs já
+    # estavam na fila (do backfill em curso) sem essa propriedade no
+    # payload, por isso caíam para este valor da CLI — que nunca tinha
+    # sido definido explicitamente, ficando no default de 60s do Laravel.
+    # Resultado real: a fila morria (exit 1) a cada ~62s, num ciclo sem
+    # fim, apesar do job (testado isolado, fora da fila) só precisar de
+    # 200,6s para um diploma de 848 mil caracteres. Definir aqui cobre
+    # TODOS os jobs já na fila, sem precisar de os limpar e redespachar.
+    command: php artisan queue:work --tries=3 --backoff=30 --max-time=3600 --memory=896 --timeout=1800
     volumes:
       - ./app/storage:/var/www/html/storage
       - legalize_pt_repo:/data/legalize-pt

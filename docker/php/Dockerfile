@@ -36,6 +36,15 @@ RUN apk add --no-cache \
         pcntl \
     && apk del $PHPIZE_DEPS
 
+# Bug real: o memory_limit por omissão da imagem base (128M) é baixo
+# demais para App\Jobs\GerarChunksPublicacao processar diplomas muito
+# longos — o maior do corpus real tem 3,3 milhões de caracteres (~1300
+# chunks), e os objetos Eloquent + vetores de embedding acumulados durante
+# UMA transação (todos os chunks de uma publicação, ver comentário na
+# classe) excedem os 128M, o worker morre (exit 1) e reinicia num ciclo —
+# a fila ficava presa a tentar sempre o mesmo documento, nunca progredindo.
+RUN echo "memory_limit=1024M" > /usr/local/etc/php/conf.d/memory-limit.ini
+
 WORKDIR /var/www/html
 
 COPY --from=vendor /app /var/www/html
