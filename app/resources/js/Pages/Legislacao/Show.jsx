@@ -21,12 +21,8 @@ export default function Show({ publicacao, historico }) {
 
     const mensagemStatus = () => {
         if (!flash?.status) return null;
-        if (flash.status === 'historico-sem-novidades') {
-            return 'Histórico já estava completo — nenhuma alteração adicional encontrada no repositório de origem.';
-        }
-        if (flash.status.startsWith('historico-carregado:')) {
-            const n = flash.status.split(':')[1];
-            return `Histórico completo carregado — ${n} alteração(ões) adicional(is) encontrada(s).`;
+        if (flash.status === 'historico-em-processamento') {
+            return 'Pedido registado — a reconstruir o histórico completo em segundo plano. Num repositório deste tamanho isto pode demorar vários minutos; atualiza esta página daqui a pouco para ver o resultado.';
         }
         return null;
     };

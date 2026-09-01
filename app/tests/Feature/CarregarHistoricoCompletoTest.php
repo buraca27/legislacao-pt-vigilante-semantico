@@ -1,10 +1,12 @@
 <?php
 
+use App\Jobs\CarregarHistoricoCompletoLei;
 use App\Models\HistoricoAlteracao;
 use App\Models\Publicacao;
 use App\Models\User;
 use App\Services\LegalizePt\CarregarHistoricoCompletoService;
 use Illuminate\Support\Facades\Process;
+use Illuminate\Support\Facades\Queue;
 
 /*
 | Repositório de fixture próprio (não reutiliza os helpers de
@@ -125,7 +127,14 @@ test('devolve 0 sem rebentar quando a publicação não tem origem_path', functi
     expect($criadas)->toBe(0);
 });
 
-test('o botão na página real dispara o carregamento e mostra o resultado', function () {
+test('o botão na página real despacha o job em segundo plano', function () {
+    // Não corre CarregarHistoricoCompletoService dentro do pedido HTTP: git
+    // log --follow sobre o repositório real (~110 mil commits) demora
+    // ~9-10 minutos, mesmo com Bloom filters no commit-graph — ver
+    // App\Jobs\CarregarHistoricoCompletoLei. Por isso este teste confirma
+    // só que o job é despachado, não que o histórico já está carregado.
+    Queue::fake();
+
     $user = User::factory()->create();
     $publicacao = Publicacao::factory()->create([
         'origem_path' => 'pt/DRE-L-TESTE-2024.md',
@@ -135,6 +144,17 @@ test('o botão na página real dispara o carregamento e mostra o resultado', fun
     $response = $this->actingAs($user)->post(route('legislacao.historico-completo', $publicacao));
 
     $response->assertRedirect(route('legislacao.show', $publicacao));
-    $response->assertSessionHas('status', 'historico-carregado:2');
+    $response->assertSessionHas('status', 'historico-em-processamento');
+    Queue::assertPushed(CarregarHistoricoCompletoLei::class, fn ($job) => $job->publicacaoId === $publicacao->id);
+});
+
+test('o job em fila reconstrói o histórico quando corre', function () {
+    $publicacao = Publicacao::factory()->create([
+        'origem_path' => 'pt/DRE-L-TESTE-2024.md',
+        'texto_completo' => 'Versão 3 do artigo único, alterada outra vez.',
+    ]);
+
+    (new CarregarHistoricoCompletoLei($publicacao->id))->handle(app(CarregarHistoricoCompletoService::class));
+
     expect($publicacao->historicoAlteracoes()->count())->toBe(2);
 });

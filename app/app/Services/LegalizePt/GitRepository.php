@@ -219,11 +219,19 @@ class GitRepository
      */
     public function allCommitsTouching(string $relativePath): array
     {
+        // Medido diretamente no repositório real (~110 mil commits):
+        // --follow desativa a otimização por Bloom filters do commit-graph
+        // (tem de fazer deteção de renomeações por conteúdo, commit a
+        // commit) e demora ~9-10 minutos mesmo para um único ficheiro. O
+        // timeout por omissão (60s) rebentaria sempre; 900s dá margem sobre
+        // o pior caso medido. Só é seguro correr isto num job de fila
+        // (ver App\Jobs\CarregarHistoricoCompletoLei), nunca num pedido
+        // HTTP síncrono.
         $result = $this->run([
             'git', 'log', '--follow', '--reverse',
             '--format=%H|%aI|%s',
             '--', $relativePath,
-        ]);
+        ], 900);
 
         if ($result->failed()) {
             throw new LegalizePtSyncException(

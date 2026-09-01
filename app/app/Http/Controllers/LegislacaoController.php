@@ -2,10 +2,9 @@
 
 namespace App\Http\Controllers;
 
-use App\Exceptions\LegalizePtSyncException;
+use App\Jobs\CarregarHistoricoCompletoLei;
 use App\Models\Publicacao;
 use App\Services\Diff\DiffService;
-use App\Services\LegalizePt\CarregarHistoricoCompletoService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Redirect;
@@ -75,21 +74,22 @@ class LegislacaoController extends Controller
     }
 
     /**
-     * Extra (fora do F1-F9): reconstrói o histórico completo de UMA lei a
-     * partir de todos os commits do legalize-pt que tocam o seu ficheiro —
-     * ver App\Services\LegalizePt\CarregarHistoricoCompletoService.
+     * Extra (fora do F1-F9): despacha em segundo plano a reconstrução do
+     * histórico completo de UMA lei — ver App\Jobs\CarregarHistoricoCompletoLei
+     * para o motivo de isto nunca correr dentro do próprio pedido HTTP
+     * (medido: ~9-10 minutos num repositório deste tamanho).
      */
-    public function carregarHistoricoCompleto(Publicacao $publicacao, CarregarHistoricoCompletoService $service): RedirectResponse
+    public function carregarHistoricoCompleto(Publicacao $publicacao): RedirectResponse
     {
-        try {
-            $criadas = $service->carregar($publicacao);
-        } catch (LegalizePtSyncException $e) {
+        if ($publicacao->origem_path === null) {
             return back()->withErrors([
-                'historico' => 'Não foi possível carregar o histórico completo agora: '.$e->getMessage(),
+                'historico' => 'Esta publicação não tem um ficheiro de origem associado no legalize-pt.',
             ]);
         }
 
+        CarregarHistoricoCompletoLei::dispatch($publicacao->id);
+
         return Redirect::route('legislacao.show', $publicacao)
-            ->with('status', $criadas > 0 ? "historico-carregado:{$criadas}" : 'historico-sem-novidades');
+            ->with('status', 'historico-em-processamento');
     }
 }
