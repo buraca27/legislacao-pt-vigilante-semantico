@@ -176,8 +176,10 @@ test('EmbeddingsClient::embedBatch rejeita resposta com número de embeddings di
 test('o job tem um timeout generoso, não o default de 60s do worker', function () {
     // Bug real: o default de 60s fazia as leis mais longas (que
     // legislacao:gerar-chunks-pendentes agora processa primeiro) falharem
-    // por timeout antes de terminar todos os lotes.
-    expect((new GerarChunksPublicacao(1))->timeout)->toBeGreaterThanOrEqual(900);
+    // por timeout antes de terminar todos os lotes — e mesmo 900s não
+    // chegava para o diploma mais extremo do corpus real (3,3 milhões de
+    // caracteres, ~1300 chunks).
+    expect((new GerarChunksPublicacao(1))->timeout)->toBeGreaterThanOrEqual(1800);
 });
 
 test('comando de sweep despacha só publicações processadas sem nenhum chunk', function () {

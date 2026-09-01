@@ -50,9 +50,17 @@ class GerarChunksPublicacao implements ShouldQueue
     // reordenar legislacao:gerar-chunks-pendentes para processar as leis
     // MAIS LONGAS primeiro, são exatamente essas (várias dezenas de chunks,
     // vários lotes, microserviço já perto do limite de CPU) que ultrapassam
-    // 60s, e 26 caíram em failed_jobs antes de isto ser corrigido. 900s dá
-    // margem folgada mesmo para um diploma com centenas de chunks.
-    public int $timeout = 900;
+    // 60s, e 26 caíram em failed_jobs antes de isto ser corrigido. 900s
+    // (primeira correção) revelou-se ainda insuficiente para os diplomas
+    // mais extremos do corpus real — o maior tem 3,3 MILHÕES de
+    // caracteres (~1300 chunks, ~83 lotes de 16), provavelmente um
+    // decreto de execução orçamental com anexos enormes. 1800s dá margem
+    // para esses casos extremos; mesmo que ainda falhe ocasionalmente sob
+    // carga concorrente pesada, o recurso em
+    // LegislacaoChatService::candidatosSemChunks() mantém essas leis
+    // pesquisáveis (com o embedding do documento inteiro) enquanto isso
+    // não acontece — não é uma falha bloqueante, só uma otimização adiada.
+    public int $timeout = 1800;
 
     public function __construct(public readonly int $publicacaoId) {}
 
