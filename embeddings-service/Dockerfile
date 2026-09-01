@@ -23,6 +23,16 @@ COPY app/ ./app/
 # código, e evita perder o download em cada restart do container.
 ENV HF_HOME=/srv/.cache/huggingface
 
+# Tentei limitar OMP_NUM_THREADS/MKL_NUM_THREADS a 4 por processo (16
+# núcleos / 4 workers), à espera de reduzir contenção entre os 4 processos
+# uvicorn. Medido a sério contra o backfill real em curso, mesma janela de
+# 186s antes/depois: PIOROU (65,8 publicações/min -> 47,1/min, -28%), não
+# melhorou. Revertido. Fica aqui documentado para não repetir a mesma
+# tentativa — o motivo mais provável é que cada encode() em lote já se
+# beneficia de mais threads (poucos pedidos em voo ao mesmo tempo, dado
+# que os workers da fila passam a maior parte do tempo à espera de I/O, não
+# a competir por CPU); ver README, "Limitações conhecidas".
+
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=5 \

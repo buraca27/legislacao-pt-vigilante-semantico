@@ -188,3 +188,21 @@ test('comando de sweep despacha só publicações processadas sem nenhum chunk',
     Queue::assertNotPushed(GerarChunksPublicacao::class, fn ($job) => $job->publicacaoId === $comChunks->id);
     Queue::assertNotPushed(GerarChunksPublicacao::class, fn ($job) => $job->publicacaoId === $aindaNaoProcessada->id);
 });
+
+test('comando de sweep prioriza as publicações mais longas primeiro', function () {
+    fakeEmbedBatch();
+
+    // Recurso via candidatosSemChunks já cobre leis curtas razoavelmente
+    // bem — as longas ("códigos") é que o chunking veio corrigir a sério,
+    // por isso são processadas primeiro (ver README).
+    $curta = criarPublicacaoProcessada(['eli_id' => 'CURTA', 'texto_completo' => str_repeat('a', 100)]);
+    $longa = criarPublicacaoProcessada(['eli_id' => 'LONGA', 'texto_completo' => str_repeat('a', 100000)]);
+    $media = criarPublicacaoProcessada(['eli_id' => 'MEDIA', 'texto_completo' => str_repeat('a', 5000)]);
+
+    Artisan::call('legislacao:gerar-chunks-pendentes', ['--limite' => 1]);
+
+    // Com limite de 1, só a lei mais longa pode ter sido processada.
+    expect(PublicacaoChunk::where('publicacao_id', $longa->id)->exists())->toBeTrue();
+    expect(PublicacaoChunk::where('publicacao_id', $media->id)->exists())->toBeFalse();
+    expect(PublicacaoChunk::where('publicacao_id', $curta->id)->exists())->toBeFalse();
+});

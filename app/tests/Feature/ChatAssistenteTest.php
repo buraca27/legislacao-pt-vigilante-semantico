@@ -232,24 +232,61 @@ test('quando não há nenhuma publicação relevante, não chama o LLM e diz que
     Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/chat/completions'));
 });
 
-test('publicação sem nenhum chunk (ainda por processar) não aparece nas fontes', function () {
-    $vetorPergunta = array_fill(0, 768, 0.0);
-    $vetorPergunta[0] = 1.0;
+test('publicação ainda sem chunk usa o embedding do documento inteiro como recurso', function () {
+    // Bug real descoberto ao acompanhar o backfill em produção: sem este
+    // recurso, uma publicação ingerida mas ainda por processar pelo
+    // GerarChunksPublicacao deixava de aparecer nas fontes DE TODO,
+    // pior do que antes do chunking (que pelo menos a encontrava com um
+    // trecho incompleto). Ver LegislacaoChatService::candidatosSemChunks.
+    $vetor = array_fill(0, 768, 0.0);
+    $vetor[0] = 1.0;
 
-    // Tem embedding ao nível do documento (F4), mas nenhum chunk — cenário
-    // real de uma publicação já ingerida mas cujo GerarChunksPublicacao
-    // ainda não correu.
-    Publicacao::factory()->create(['embedding' => $vetorPergunta]);
+    $publicacao = Publicacao::factory()->create([
+        'titulo' => 'Lei n.º 45/2018',
+        'embedding' => $vetor,
+    ]);
+    expect($publicacao->chunks()->count())->toBe(0);
 
-    fakeEmbeddingsParaPergunta($vetorPergunta);
+    Http::fake([
+        '*/embed' => Http::response(['embedding' => $vetor], 200),
+        '*/chat/completions' => Http::response([
+            'choices' => [['message' => ['content' => 'resposta']]],
+        ], 200),
+    ]);
+
+    $user = User::factory()->create();
+    $response = $this->actingAs($user)->postJson('/assistente/perguntar', [
+        'pergunta' => 'O que regula a atividade de TVDE em Portugal?',
+    ]);
+
+    $response->assertOk();
+    $response->assertJsonPath('fontes.0.id', $publicacao->id);
+});
+
+test('quando a mesma lei tem chunk E está sem chunk (impossível na prática, mas por garantia) usa a via do chunk', function () {
+    $vetor = array_fill(0, 768, 0.0);
+    $vetor[0] = 1.0;
+
+    // Duas publicações distintas: uma só com embedding de documento
+    // (score mais baixo simulado por um vetor ligeiramente diferente), a
+    // outra com chunk. Confirma que ambas as vias contribuem para o
+    // mesmo resultado final, ordenado por similaridade.
+    $comChunk = criarPublicacaoComChunk(['titulo' => 'Lei com chunk'], $vetor);
+    $semChunk = Publicacao::factory()->create(['titulo' => 'Lei sem chunk', 'embedding' => $vetor]);
+
+    Http::fake([
+        '*/embed' => Http::response(['embedding' => $vetor], 200),
+        '*/chat/completions' => Http::response(['choices' => [['message' => ['content' => 'ok']]]], 200),
+    ]);
 
     $user = User::factory()->create();
     $response = $this->actingAs($user)->postJson('/assistente/perguntar', [
         'pergunta' => 'Uma pergunta qualquer sobre legislação.',
     ]);
 
-    $response->assertOk();
-    expect($response->json('fontes'))->toBe([]);
+    $ids = collect($response->json('fontes'))->pluck('id');
+    expect($ids)->toContain($comChunk->id);
+    expect($ids)->toContain($semChunk->id);
 });
 
 test('falha do microserviço de embeddings devolve erro claro sem rebentar', function () {

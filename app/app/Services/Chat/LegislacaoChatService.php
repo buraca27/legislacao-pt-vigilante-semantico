@@ -81,6 +81,11 @@ class LegislacaoChatService
         yield from $this->llm->chatStream($this->construirMensagens($pergunta, $fontes, $historico));
     }
 
+    // Mesmo corte que GerarEmbeddingPublicacao::MAX_CHARS_ENVIADOS usa para
+    // o embedding ao nível do documento — consistência entre os dois sítios
+    // que ainda embutem "título + início do texto".
+    private const CARACTERES_TRECHO_FALLBACK = 3000;
+
     /**
      * Recupera ao nível do CHUNK, não da publicação inteira — ver a
      * migration create_publicacao_chunks_table para o porquê: embutir uma
@@ -91,8 +96,13 @@ class LegislacaoChatService
      * excerto que de facto respondeu à pergunta, não só o início do
      * diploma.
      *
-     * Publicações sem nenhum chunk (ainda por processar — ver
-     * `legislacao:gerar-chunks-pendentes`) não aparecem aqui.
+     * Publicações que ainda não têm nenhum chunk (o backfill do corpus
+     * inteiro é uma operação de horas — ver README) usam o embedding ao
+     * nível do documento como recurso, para continuarem pesquisáveis
+     * enquanto isso não acontece — sem isto, uma pergunta sobre uma lei
+     * ainda não processada deixava de encontrar essa lei DE TODO, uma
+     * regressão descoberta ao verificar o andamento do backfill em
+     * produção (ver README).
      *
      * @param  list<array{autor: string, texto: string}>  $historico
      * @return Collection<int, Publicacao>
@@ -105,6 +115,18 @@ class LegislacaoChatService
         $maxFontes = (int) config('legislacao.chat.max_fontes');
         $threshold = (float) config('legislacao.chat.threshold_minimo');
 
+        return $this->candidatosViaChunks($vetor, $maxFontes, $threshold)
+            ->concat($this->candidatosSemChunks($vetor, $maxFontes, $threshold))
+            ->sortByDesc('score_similaridade')
+            ->take($maxFontes)
+            ->values();
+    }
+
+    /**
+     * @return Collection<int, Publicacao>
+     */
+    private function candidatosViaChunks(array $vetor, int $maxFontes, float $threshold): Collection
+    {
         // Pede mais chunks do que o número final de fontes: uma lei longa
         // pode ter vários chunks relevantes, mas só queremos UMA entrada
         // por lei (a do seu melhor chunk) na lista final de fontes.
@@ -139,6 +161,35 @@ class LegislacaoChatService
                 return $publicacao;
             })
             ->values();
+    }
+
+    /**
+     * Recurso temporário (ver docblock de recuperarFontes) para
+     * publicações sem chunks ainda — o mesmo embedding ao nível do
+     * documento que o F4 já usa, com o mesmo corte de texto que
+     * GerarEmbeddingPublicacao aplicou ao gerá-lo.
+     *
+     * @return Collection<int, Publicacao>
+     */
+    private function candidatosSemChunks(array $vetor, int $maxFontes, float $threshold): Collection
+    {
+        return Publicacao::query()
+            ->whereNotNull('embedding')
+            ->whereDoesntHave('chunks')
+            ->nearestNeighbors('embedding', $vetor, Distance::Cosine)
+            ->take($maxFontes)
+            ->get()
+            ->map(function (Publicacao $publicacao) {
+                $publicacao->score_similaridade = 1 - (float) $publicacao->neighbor_distance;
+                $publicacao->trecho_relevante = mb_substr(
+                    $publicacao->titulo."\n\n".$publicacao->texto_completo,
+                    0,
+                    self::CARACTERES_TRECHO_FALLBACK,
+                );
+
+                return $publicacao;
+            })
+            ->filter(fn (Publicacao $p) => $p->score_similaridade >= $threshold);
     }
 
     /**
