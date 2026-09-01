@@ -156,12 +156,19 @@ export default function Index() {
                                     }
                                 >
                                     {m.autor === 'assistente' &&
-                                        m.aEscrever &&
                                         m.texto === '' &&
                                         m.raciocinio !== '' && (
-                                            <p className="mb-1 text-xs italic text-gray-400">
-                                                a pensar...
-                                            </p>
+                                            <div className="mb-2">
+                                                <p className="mb-1 text-xs font-medium italic text-gray-400">
+                                                    a pensar...
+                                                </p>
+                                                <p className="whitespace-pre-wrap text-xs italic text-gray-400">
+                                                    {m.raciocinio}
+                                                    {m.aEscrever && (
+                                                        <span className="ml-0.5 inline-block h-3 w-1.5 animate-pulse bg-gray-400 align-middle" />
+                                                    )}
+                                                </p>
+                                            </div>
                                         )}
 
                                     {m.autor === 'assistente' &&
@@ -169,7 +176,10 @@ export default function Index() {
                                     m.texto === '' &&
                                     m.raciocinio === '' ? (
                                         <p className="text-gray-400">A processar...</p>
-                                    ) : (
+                                    ) : m.autor === 'assistente' &&
+                                      m.aEscrever &&
+                                      m.texto === '' &&
+                                      m.raciocinio !== '' ? null /* já mostrado no bloco "a pensar..." acima */ : (
                                         <p className="whitespace-pre-wrap">
                                             {m.texto}
                                             {m.aEscrever && (
