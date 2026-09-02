@@ -68,6 +68,71 @@ test('responde com base numa publicação relevante e cita a fonte', function ()
     });
 });
 
+test('por omissão pede ao LLM para não "pensar" (raciocínio interno desligado)', function () {
+    // Pedido explícito do utilizador: "quero que a IA pense menos" — ver
+    // config/legislacao.php ('chat.thinking') e
+    // LegislacaoChatService::construirMensagens.
+    $vetor = array_fill(0, 768, 0.0);
+    $vetor[0] = 1.0;
+
+    criarPublicacaoComChunk(['titulo' => 'Lei n.º 45/2018'], $vetor);
+
+    Http::fake([
+        '*/embed' => Http::response(['embedding' => $vetor], 200),
+        '*/chat/completions' => Http::response([
+            'choices' => [['message' => ['content' => 'ok']]],
+        ], 200),
+    ]);
+
+    $user = User::factory()->create();
+    $this->actingAs($user)->postJson('/assistente/perguntar', [
+        'pergunta' => 'O que regula a atividade de TVDE em Portugal?',
+    ])->assertOk();
+
+    Http::assertSent(function ($request) {
+        if (! str_ends_with($request->url(), '/chat/completions')) {
+            return false;
+        }
+
+        $mensagens = $request['messages'];
+        $ultimaMensagem = end($mensagens);
+
+        return str_ends_with(trim($ultimaMensagem['content']), '/no_think');
+    });
+});
+
+test('com chat.thinking ligado, pede ao LLM para "pensar"', function () {
+    config(['legislacao.chat.thinking' => true]);
+
+    $vetor = array_fill(0, 768, 0.0);
+    $vetor[0] = 1.0;
+
+    criarPublicacaoComChunk(['titulo' => 'Lei n.º 45/2018'], $vetor);
+
+    Http::fake([
+        '*/embed' => Http::response(['embedding' => $vetor], 200),
+        '*/chat/completions' => Http::response([
+            'choices' => [['message' => ['content' => 'ok']]],
+        ], 200),
+    ]);
+
+    $user = User::factory()->create();
+    $this->actingAs($user)->postJson('/assistente/perguntar', [
+        'pergunta' => 'O que regula a atividade de TVDE em Portugal?',
+    ])->assertOk();
+
+    Http::assertSent(function ($request) {
+        if (! str_ends_with($request->url(), '/chat/completions')) {
+            return false;
+        }
+
+        $mensagens = $request['messages'];
+        $ultimaMensagem = end($mensagens);
+
+        return str_ends_with(trim($ultimaMensagem['content']), '/think');
+    });
+});
+
 test('usa o texto do chunk relevante como contexto, não o início do documento inteiro', function () {
     // Simula uma lei longa ("código"): o início do texto completo é só
     // preâmbulo, o artigo que responde à pergunta está no chunk 2.

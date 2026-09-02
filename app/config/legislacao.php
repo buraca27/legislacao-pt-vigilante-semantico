@@ -59,6 +59,19 @@ return [
         // num teste real. Com o contexto completo do RAG (várias leis +
         // pergunta), 60s não chegava; 180s foi o que funcionou na prática.
         'timeout' => (int) env('CHAT_LLM_TIMEOUT', 180),
+        // Pedido explícito: "quero que a IA pense menos" — este raciocínio
+        // interno é o que tornava o assistente lento (ver nota do timeout
+        // acima). Qwen3(.5) lê um sufixo "/think" ou "/no_think" na ÚLTIMA
+        // mensagem do utilizador para ligar/desligar o raciocínio por
+        // pedido — é o próprio template de chat do modelo que o interpreta
+        // (documentado pela Qwen, funciona tanto no LM Studio como no
+        // Ollama sem precisar de configuração no servidor), por isso
+        // LegislacaoChatService acrescenta esse sufixo com base nesta
+        // opção. Predefinição agora a false — pensar menos, responder mais
+        // depressa. Nota: só faz algo com um modelo Qwen3/3.5; com outro
+        // modelo o sufixo é só texto literal inofensivo no fim da
+        // pergunta.
+        'thinking' => (bool) env('CHAT_LLM_THINKING', false),
         'max_fontes' => (int) env('CHAT_MAX_FONTES', 8),
         // 0.3 parecia razoável "no papel", mas uma verificação manual real
         // mostrou que o multilingual-e5-base dá ~0.73 de similaridade de

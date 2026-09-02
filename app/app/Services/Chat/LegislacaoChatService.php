@@ -251,9 +251,15 @@ class LegislacaoChatService
             ];
         }
 
+        // Sufixo "/think" ou "/no_think" — ver comentário em
+        // config/legislacao.php ('chat.thinking'). Tem de estar na ÚLTIMA
+        // mensagem do utilizador (é aí que o template de chat do Qwen3/3.5
+        // o procura), por isso entra aqui e não no system prompt.
+        $sufixoRaciocinio = config('legislacao.chat.thinking') ? '/think' : '/no_think';
+
         $mensagens[] = [
             'role' => 'user',
-            'content' => "Excertos de legislação disponíveis no sistema:\n\n{$contexto}\n\n---\n\nPergunta: {$pergunta}",
+            'content' => "Excertos de legislação disponíveis no sistema:\n\n{$contexto}\n\n---\n\nPergunta: {$pergunta} {$sufixoRaciocinio}",
         ];
 
         return $mensagens;
