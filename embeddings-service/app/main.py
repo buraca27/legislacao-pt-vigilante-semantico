@@ -18,6 +18,7 @@ degrada-se de forma mensurável, segundo os próprios autores do modelo.
 
 import logging
 import os
+import threading
 import time
 from contextlib import asynccontextmanager
 from typing import Literal
@@ -27,6 +28,19 @@ from pydantic import BaseModel, Field, field_validator
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("embeddings-service")
+
+# Tentativa 2 de usar GPU (ver README, "Descobertas reais"): a primeira
+# suspendeu o driver sob carga real. Suspeita não confirmada mas plausível:
+# FastAPI corre endpoints síncronos (def, não async def) num thread pool —
+# vários pedidos concorrentes podiam estar a chamar encode() ao mesmo tempo,
+# disparando kernels DirectML em simultâneo a partir de threads diferentes.
+# Este lock garante UM SÓ encode() de cada vez, sempre — não só quando há
+# só 1 worker de fila a mandar pedidos (isso dependeria de nunca mudar a
+# configuração da fila no futuro; o lock é uma garantia real, não uma
+# suposição sobre quem está do outro lado). Custo: zero em CPU (já era só
+# um pedido de cada vez por processo, dado o GIL + natureza CPU/GPU-bound
+# do encode()); só passa a importar mesmo com GPU.
+_inference_lock = threading.Lock()
 
 MODEL_NAME = "intfloat/multilingual-e5-base"
 EMBEDDING_DIMENSIONS = 768
@@ -175,7 +189,8 @@ def embed(payload: EmbedRequest) -> EmbedResponse:
 
     try:
         started = time.monotonic()
-        vector = model.encode(prefixed_text, normalize_embeddings=True)
+        with _inference_lock:
+            vector = model.encode(prefixed_text, normalize_embeddings=True)
         elapsed_ms = (time.monotonic() - started) * 1000
         logger.info("Embedding gerado em %.1fms (tipo=%s, chars=%d)", elapsed_ms, payload.type, len(payload.text))
     except Exception as exc:  # noqa: BLE001
@@ -215,7 +230,8 @@ def embed_batch(payload: EmbedBatchRequest) -> EmbedBatchResponse:
 
     try:
         started = time.monotonic()
-        vectors = model.encode(prefixed_texts, normalize_embeddings=True)
+        with _inference_lock:
+            vectors = model.encode(prefixed_texts, normalize_embeddings=True)
         elapsed_ms = (time.monotonic() - started) * 1000
         logger.info(
             "Lote de %d embeddings gerado em %.1fms (tipo=%s)",
