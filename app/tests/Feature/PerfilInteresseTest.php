@@ -1,8 +1,12 @@
 <?php
 
+use App\Mail\PublicacaoRelevanteMail;
 use App\Models\PerfilInteresse;
+use App\Models\Publicacao;
 use App\Models\User;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Mail;
 
 function fakeEmbeddingService(): void
 {
@@ -146,4 +150,93 @@ test('um utilizador não pode apagar o perfil de outro utilizador', function () 
 
     $response->assertForbidden();
     expect(PerfilInteresse::find($perfil->id))->not->toBeNull();
+});
+
+test('o dono consegue partilhar um perfil com outra pessoa por email', function () {
+    $dono = User::factory()->create();
+    $convidado = User::factory()->create(['email' => 'colega@example.com']);
+    $perfil = PerfilInteresse::factory()->for($dono)->create();
+
+    $response = $this->actingAs($dono)->post(route('perfis-interesse.partilhar', $perfil), [
+        'email' => 'colega@example.com',
+    ]);
+
+    $response->assertRedirect(route('perfis-interesse.index'));
+    expect($perfil->utilizadoresPartilhados()->where('users.id', $convidado->id)->exists())->toBeTrue();
+});
+
+test('partilhar com um email que não existe devolve um erro claro', function () {
+    $dono = User::factory()->create();
+    $perfil = PerfilInteresse::factory()->for($dono)->create();
+
+    $response = $this->actingAs($dono)->post(route('perfis-interesse.partilhar', $perfil), [
+        'email' => 'ninguem@example.com',
+    ]);
+
+    $response->assertSessionHasErrors('email');
+});
+
+test('só o dono consegue partilhar um perfil, não quem já o tem partilhado consigo', function () {
+    $dono = User::factory()->create();
+    $comAcesso = User::factory()->create();
+    $terceiro = User::factory()->create(['email' => 'terceiro@example.com']);
+    $perfil = PerfilInteresse::factory()->for($dono)->create();
+    $perfil->utilizadoresPartilhados()->attach($comAcesso->id);
+
+    $response = $this->actingAs($comAcesso)->post(route('perfis-interesse.partilhar', $perfil), [
+        'email' => 'terceiro@example.com',
+    ]);
+
+    $response->assertForbidden();
+    expect($perfil->utilizadoresPartilhados()->where('users.id', $terceiro->id)->exists())->toBeFalse();
+});
+
+test('o dono consegue remover o acesso de quem tinha o perfil partilhado', function () {
+    $dono = User::factory()->create();
+    $comAcesso = User::factory()->create();
+    $perfil = PerfilInteresse::factory()->for($dono)->create();
+    $perfil->utilizadoresPartilhados()->attach($comAcesso->id);
+
+    $this->actingAs($dono)->delete(route('perfis-interesse.despartilhar', [$perfil, $comAcesso]));
+
+    expect($perfil->utilizadoresPartilhados()->where('users.id', $comAcesso->id)->exists())->toBeFalse();
+});
+
+test('um perfil partilhado aparece na lista de quem recebeu o acesso, não na lista de perfis próprios', function () {
+    $dono = User::factory()->create();
+    $convidado = User::factory()->create();
+    $perfil = PerfilInteresse::factory()->for($dono)->create(['nome_perfil' => 'Perfil partilhado']);
+    $perfil->utilizadoresPartilhados()->attach($convidado->id);
+
+    $response = $this->actingAs($convidado)->get(route('perfis-interesse.index'));
+
+    $response->assertOk();
+    $response->assertInertia(fn ($page) => $page
+        ->component('PerfisInteresse/Index')
+        ->has('perfis', 0)
+        ->has('perfisPartilhadosComigo', 1)
+        ->where('perfisPartilhadosComigo.0.nome_perfil', 'Perfil partilhado')
+        ->where('perfisPartilhadosComigo.0.sou_dono', false)
+    );
+});
+
+test('notificar-perfis avisa também quem tem o perfil partilhado, não só o dono', function () {
+    $dono = User::factory()->create();
+    $convidado = User::factory()->create();
+    Http::fake(['*/api/generate' => Http::response(['response' => 'ok'], 200)]);
+    Mail::fake();
+
+    $vetor = array_fill(0, 768, 0.0);
+    $vetor[0] = 1.0;
+    $perfil = PerfilInteresse::factory()->for($dono)->create([
+        'embedding' => $vetor,
+        'threshold_similaridade' => 0.5,
+    ]);
+    $perfil->utilizadoresPartilhados()->attach($convidado->id);
+    Publicacao::factory()->create(['embedding' => $vetor, 'processado_em' => now()]);
+
+    Artisan::call('legislacao:notificar-perfis');
+
+    Mail::assertSent(PublicacaoRelevanteMail::class, fn ($mail) => $mail->hasTo($dono->email));
+    Mail::assertSent(PublicacaoRelevanteMail::class, fn ($mail) => $mail->hasTo($convidado->email));
 });

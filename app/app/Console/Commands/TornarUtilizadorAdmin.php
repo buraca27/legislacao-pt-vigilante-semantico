@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\User;
+use App\Services\Auditoria\AuditLogger;
 use Illuminate\Console\Command;
 
 /**
@@ -20,7 +21,7 @@ class TornarUtilizadorAdmin extends Command
 
     protected $description = 'Promove (ou revoga) um utilizador a administrador (acesso à página de métricas)';
 
-    public function handle(): int
+    public function handle(AuditLogger $auditoria): int
     {
         $email = $this->argument('email');
         $user = User::where('email', $email)->first();
@@ -34,6 +35,12 @@ class TornarUtilizadorAdmin extends Command
         $revogar = (bool) $this->option('revogar');
         $user->is_admin = ! $revogar;
         $user->save();
+
+        $auditoria->registar(
+            $revogar ? 'admin.revogado' : 'admin.promovido',
+            null, // corre por linha de comandos, sem utilizador autenticado por trás
+            ['email' => $email],
+        );
 
         $this->info($revogar
             ? "{$email} deixou de ser administrador."

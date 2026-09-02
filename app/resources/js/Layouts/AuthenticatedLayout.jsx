@@ -57,6 +57,14 @@ export default function AuthenticatedLayout({ header, children }) {
                                         Métricas
                                     </NavLink>
                                 )}
+                                {user.is_admin && (
+                                    <NavLink
+                                        href={route('admin.auditoria')}
+                                        active={route().current('admin.*')}
+                                    >
+                                        Auditoria
+                                    </NavLink>
+                                )}
                                 <NavLink
                                     href={route('chat.index')}
                                     active={route().current('chat.*')}
@@ -193,6 +201,14 @@ export default function AuthenticatedLayout({ header, children }) {
                                 active={route().current('metricas.*')}
                             >
                                 Métricas
+                            </ResponsiveNavLink>
+                        )}
+                        {user.is_admin && (
+                            <ResponsiveNavLink
+                                href={route('admin.auditoria')}
+                                active={route().current('admin.*')}
+                            >
+                                Auditoria
                             </ResponsiveNavLink>
                         )}
                         <ResponsiveNavLink

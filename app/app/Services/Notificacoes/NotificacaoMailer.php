@@ -18,9 +18,16 @@ use Illuminate\Support\Facades\Mail;
  */
 class NotificacaoMailer
 {
-    public function enviar(NotificacaoEnviada $notificacao): void
+    /**
+     * $destinatario explícito, não deduzido de $notificacao->perfilInteresse->user
+     * — desde a partilha de perfis (extra, fora do F1-F9), um perfil pode
+     * ter mais do que um destinatário (o dono e quem tiver acesso
+     * partilhado), por isso quem chama decide para quem esta chamada
+     * envia, uma vez por destinatário.
+     */
+    public function enviar(NotificacaoEnviada $notificacao, User $destinatario): void
     {
-        Mail::to($notificacao->perfilInteresse->user->email)
+        Mail::to($destinatario->email)
             ->send(new PublicacaoRelevanteMail($notificacao));
     }
 

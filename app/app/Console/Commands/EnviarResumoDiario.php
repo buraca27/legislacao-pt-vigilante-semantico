@@ -29,9 +29,21 @@ class EnviarResumoDiario extends Command
         $totalEnviados = 0;
 
         foreach ($utilizadores as $user) {
+            // Partilha de perfis (extra, fora do F1-F9): inclui tanto os
+            // perfis próprios como os partilhados com este utilizador.
+            // Limitação conhecida e aceite: incluido_em_resumo_em é uma
+            // única coluna, não por destinatário — se um perfil partilhado
+            // tiver dois utilizadores com preferência "diária", o segundo
+            // a receber o resumo do dia pode já não ver notificações que o
+            // primeiro já tinha "consumido". Caso raro (dois donos/partilhados
+            // do mesmo perfil, ambos em "diária"); resolver isso a sério
+            // pediria uma tabela de acompanhamento por destinatário, fora
+            // do âmbito desta versão.
             $notificacoes = NotificacaoEnviada::query()
                 ->whereNull('incluido_em_resumo_em')
-                ->whereHas('perfilInteresse', fn ($q) => $q->where('user_id', $user->id))
+                ->whereHas('perfilInteresse', fn ($q) => $q
+                    ->where('user_id', $user->id)
+                    ->orWhereHas('utilizadoresPartilhados', fn ($q2) => $q2->where('users.id', $user->id)))
                 ->with(['perfilInteresse', 'publicacao'])
                 ->orderBy('enviado_em')
                 ->get();

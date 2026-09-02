@@ -84,39 +84,48 @@ class NotificarPerfis extends Command
                     continue;
                 }
 
-                // Preferência "resumo diário" (extra, fora do F1-F9): quem
-                // escolheu isto não recebe este email imediato — recebe,
-                // em vez disso, um único resumo mais tarde (ver
-                // App\Console\Commands\EnviarResumoDiario). A notificação
-                // já está gravada de qualquer forma; só o canal de envio
-                // imediato é que é saltado.
-                if ($perfil->user->frequencia_notificacao === 'imediata') {
+                // Partilha de perfis (extra, fora do F1-F9): o dono e
+                // quem tiver acesso partilhado recebem TODOS a notificação
+                // — cada um no seu canal preferido, cada envio isolado do
+                // resto (a falha a notificar uma pessoa nunca impede as
+                // outras).
+                foreach ($perfil->todosOsUtilizadores() as $destinatario) {
+                    // Preferência "resumo diário" (extra, fora do F1-F9):
+                    // quem escolheu isto não recebe este email imediato —
+                    // recebe, em vez disso, um único resumo mais tarde
+                    // (ver App\Console\Commands\EnviarResumoDiario). A
+                    // notificação já está gravada de qualquer forma; só o
+                    // canal de envio imediato é que é saltado.
+                    if ($destinatario->frequencia_notificacao === 'imediata') {
+                        try {
+                            $mailer->enviar($notificacao, $destinatario);
+                        } catch (Throwable $e) {
+                            // F6: falha de envio fica registada, não trava o job —
+                            // a notificação já está gravada, não se perde o match.
+                            Log::error('legislacao:notificar-perfis - falha ao enviar email', [
+                                'notificacao_id' => $notificacao->id,
+                                'user_id' => $destinatario->id,
+                                'erro' => $e->getMessage(),
+                            ]);
+                        }
+                    }
+
                     try {
-                        $mailer->enviar($notificacao);
+                        $push->enviarParaUtilizador(
+                            $destinatario,
+                            'Nova publicação relevante',
+                            $publicacao->titulo,
+                            route('legislacao.show', $publicacao->id),
+                        );
                     } catch (Throwable $e) {
-                        // F6: falha de envio fica registada, não trava o job —
-                        // a notificação já está gravada, não se perde o match.
-                        Log::error('legislacao:notificar-perfis - falha ao enviar email', [
+                        // Mesmo raciocínio do email: nunca perder a notificação
+                        // já gravada por causa de um canal de envio a falhar.
+                        Log::error('legislacao:notificar-perfis - falha ao enviar push', [
                             'notificacao_id' => $notificacao->id,
+                            'user_id' => $destinatario->id,
                             'erro' => $e->getMessage(),
                         ]);
                     }
-                }
-
-                try {
-                    $push->enviarParaUtilizador(
-                        $perfil->user,
-                        'Nova publicação relevante',
-                        $publicacao->titulo,
-                        route('legislacao.show', $publicacao->id),
-                    );
-                } catch (Throwable $e) {
-                    // Mesmo raciocínio do email: nunca perder a notificação
-                    // já gravada por causa de um canal de envio a falhar.
-                    Log::error('legislacao:notificar-perfis - falha ao enviar push', [
-                        'notificacao_id' => $notificacao->id,
-                        'erro' => $e->getMessage(),
-                    ]);
                 }
 
                 $totalNotificacoes++;

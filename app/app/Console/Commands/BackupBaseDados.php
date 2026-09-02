@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Services\Auditoria\AuditLogger;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -28,7 +29,7 @@ class BackupBaseDados extends Command
 
     protected $description = 'Cria um dump comprimido da base de dados Postgres e apaga backups antigos';
 
-    public function handle(): int
+    public function handle(AuditLogger $auditoria): int
     {
         $config = config('database.connections.pgsql');
         $disco = Storage::disk('local');
@@ -62,6 +63,7 @@ class BackupBaseDados extends Command
 
         $tamanhoMb = round(filesize($caminhoCompleto) / 1024 / 1024, 1);
         $this->info("Backup criado: {$nomeFicheiro} ({$tamanhoMb} MB).");
+        $auditoria->registar('backup.criado', null, ['ficheiro' => $nomeFicheiro, 'tamanho_mb' => $tamanhoMb]);
 
         $apagados = $this->apagarBackupsAntigos($disco, (int) $this->option('manter'));
         if ($apagados > 0) {

@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AdminAuditLogController;
 use App\Http\Controllers\ChatController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\FavoritoController;
@@ -9,6 +10,7 @@ use App\Http\Controllers\PerfilInteresseController;
 use App\Http\Controllers\PreferenciasNotificacaoController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\PushSubscriptionController;
+use App\Http\Controllers\StatusController;
 use App\Models\Publicacao;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
@@ -21,6 +23,13 @@ Route::get('/', function () {
         'totalComEmbedding' => Publicacao::whereNotNull('processado_em')->count(),
     ]);
 });
+
+// Página de estado (extra, fora do F1-F9) — deliberadamente sem
+// middleware 'auth': é uma página de transparência sobre o SISTEMA
+// (contagens agregadas, saúde do microserviço), nunca dados de
+// utilizadores. "Pública" só dentro da rede local, tal como o resto desta
+// instalação (ver README, HTTPS local) — não há exposição à internet.
+Route::get('/estado', [StatusController::class, 'index'])->name('estado.index');
 
 Route::get('/dashboard', [DashboardController::class, 'index'])
     ->middleware(['auth', 'verified'])
@@ -35,6 +44,8 @@ Route::middleware('auth')->group(function () {
     Route::resource('perfis-interesse', PerfilInteresseController::class)
         ->parameters(['perfis-interesse' => 'perfilInteresse'])
         ->only(['index', 'store', 'update', 'destroy']);
+    Route::post('/perfis-interesse/{perfilInteresse}/partilhar', [PerfilInteresseController::class, 'partilhar'])->name('perfis-interesse.partilhar');
+    Route::delete('/perfis-interesse/{perfilInteresse}/partilhar/{utilizador}', [PerfilInteresseController::class, 'despartilhar'])->name('perfis-interesse.despartilhar');
 
     Route::get('/legislacao', [LegislacaoController::class, 'index'])->name('legislacao.index');
     Route::get('/legislacao/{publicacao}', [LegislacaoController::class, 'show'])->name('legislacao.show');
@@ -52,6 +63,10 @@ Route::middleware('auth')->group(function () {
     Route::get('/metricas', [MetricasController::class, 'index'])
         ->middleware('admin')
         ->name('metricas.index');
+
+    Route::get('/admin/auditoria', [AdminAuditLogController::class, 'index'])
+        ->middleware('admin')
+        ->name('admin.auditoria');
 
     Route::post('/push/subscribe', [PushSubscriptionController::class, 'store'])->name('push.subscribe');
     Route::delete('/push/subscribe', [PushSubscriptionController::class, 'destroy'])->name('push.unsubscribe');
