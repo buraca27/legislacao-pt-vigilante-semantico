@@ -91,5 +91,12 @@ class AppServiceProvider extends ServiceProvider
         // para uso normal (ninguém escreve 10 perguntas por minuto a
         // sério) mas corta um abuso em poucos segundos.
         RateLimiter::for('chat', fn ($request) => Limit::perMinute(10)->by($request->user()?->id));
+
+        // O resto da app autenticada (extra, fora do F1-F9) não tinha
+        // limite nenhum — só o assistente (acima). 120/minuto por
+        // utilizador é bem acima do que uma pessoa a sério consegue clicar
+        // (2/segundo, sustentado), mas corta um script em loop contra
+        // favoritos/perfis/partilhas/etc.
+        RateLimiter::for('app', fn ($request) => Limit::perMinute(120)->by($request->user()?->id ?: $request->ip()));
     }
 }

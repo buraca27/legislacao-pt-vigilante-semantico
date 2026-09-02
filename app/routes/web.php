@@ -3,6 +3,7 @@
 use App\Http\Controllers\AdminAuditLogController;
 use App\Http\Controllers\ChatController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\ExportarDadosController;
 use App\Http\Controllers\FavoritoController;
 use App\Http\Controllers\LegislacaoController;
 use App\Http\Controllers\MetricasController;
@@ -35,11 +36,16 @@ Route::get('/dashboard', [DashboardController::class, 'index'])
     ->middleware(['auth', 'verified'])
     ->name('dashboard');
 
-Route::middleware('auth')->group(function () {
+// throttle:app (extra, fora do F1-F9): 120/min por utilizador — ver
+// AppServiceProvider::boot(). Antes, só o assistente (throttle:chat, mais
+// abaixo) tinha algum limite; o resto da app (favoritos, perfis,
+// partilhas, push, etc.) não tinha nenhum.
+Route::middleware(['auth', 'throttle:app'])->group(function () {
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
     Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
     Route::patch('/profile/preferencias-notificacao', [PreferenciasNotificacaoController::class, 'update'])->name('preferencias-notificacao.update');
+    Route::get('/profile/exportar-dados', [ExportarDadosController::class, 'exportar'])->name('profile.exportar-dados');
 
     Route::resource('perfis-interesse', PerfilInteresseController::class)
         ->parameters(['perfis-interesse' => 'perfilInteresse'])

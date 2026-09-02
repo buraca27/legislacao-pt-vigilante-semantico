@@ -1,6 +1,7 @@
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head } from '@inertiajs/react';
 import DeleteUserForm from './Partials/DeleteUserForm';
+import ExportarDadosForm from './Partials/ExportarDadosForm';
 import PreferenciasNotificacaoForm from './Partials/PreferenciasNotificacaoForm';
 import PushNotificationsForm from './Partials/PushNotificationsForm';
 import UpdatePasswordForm from './Partials/UpdatePasswordForm';
@@ -40,6 +41,10 @@ export default function Edit({ mustVerifyEmail, status, frequenciaNotificacao })
 
                     <div className="bg-white p-4 shadow dark:bg-gray-800 sm:rounded-lg sm:p-8">
                         <UpdatePasswordForm className="max-w-xl" />
+                    </div>
+
+                    <div className="bg-white p-4 shadow dark:bg-gray-800 sm:rounded-lg sm:p-8">
+                        <ExportarDadosForm className="max-w-xl" />
                     </div>
 
                     <div className="bg-white p-4 shadow dark:bg-gray-800 sm:rounded-lg sm:p-8">
