@@ -8,6 +8,7 @@ use App\Services\Llm\ExplicacaoRelevanciaService;
 use App\Services\Matching\MotorDeMatching;
 use App\Services\MetricasRecorder;
 use App\Services\Notificacoes\NotificacaoMailer;
+use App\Services\Notificacoes\PushSender;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -31,6 +32,7 @@ class NotificarPerfis extends Command
         ExplicacaoRelevanciaService $explicacoes,
         MetricasRecorder $metricas,
         NotificacaoMailer $mailer,
+        PushSender $push,
     ): int {
         $desde = now()->subHours((int) $this->option('janela-horas'));
 
@@ -88,6 +90,22 @@ class NotificarPerfis extends Command
                     // F6: falha de envio fica registada, não trava o job —
                     // a notificação já está gravada, não se perde o match.
                     Log::error('legislacao:notificar-perfis - falha ao enviar email', [
+                        'notificacao_id' => $notificacao->id,
+                        'erro' => $e->getMessage(),
+                    ]);
+                }
+
+                try {
+                    $push->enviarParaUtilizador(
+                        $perfil->user,
+                        'Nova publicação relevante',
+                        $publicacao->titulo,
+                        route('legislacao.show', $publicacao->id),
+                    );
+                } catch (Throwable $e) {
+                    // Mesmo raciocínio do email: nunca perder a notificação
+                    // já gravada por causa de um canal de envio a falhar.
+                    Log::error('legislacao:notificar-perfis - falha ao enviar push', [
                         'notificacao_id' => $notificacao->id,
                         'erro' => $e->getMessage(),
                     ]);

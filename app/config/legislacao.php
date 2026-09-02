@@ -77,4 +77,19 @@ return [
         'threshold_minimo' => (float) env('CHAT_THRESHOLD_MINIMO', 0.8),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Notificações push (extra, fora do F1-F9)
+    |--------------------------------------------------------------------------
+    | Web Push (protocolo padrão, via minishlink/web-push) — alternativa ao
+    | email (F6) para quem instalar a PWA. As chaves VAPID identificam este
+    | servidor perante o serviço de push do browser (ex.: FCM no Chrome);
+    | gerar um par novo com Minishlink\WebPush\VAPID::createVapidKeys().
+    */
+    'push' => [
+        'vapid_public_key' => env('VAPID_PUBLIC_KEY'),
+        'vapid_private_key' => env('VAPID_PRIVATE_KEY'),
+        'vapid_subject' => env('VAPID_SUBJECT', 'mailto:exemplo@dominio.pt'),
+    ],
+
 ];

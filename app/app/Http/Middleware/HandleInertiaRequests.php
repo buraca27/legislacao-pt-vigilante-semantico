@@ -37,6 +37,13 @@ class HandleInertiaRequests extends Middleware
             'flash' => [
                 'status' => fn () => $request->session()->get('status'),
             ],
+            // Notificações push (extra, fora do F1-F9): a chave pública
+            // VAPID não é secreta (é enviada ao browser por definição do
+            // protocolo Web Push, para ele confirmar a identidade deste
+            // servidor perante o serviço de push) — partilhada em todas as
+            // páginas para o botão de subscrição funcionar em qualquer
+            // sítio sem um pedido extra.
+            'vapidPublicKey' => config('legislacao.push.vapid_public_key'),
         ];
     }
 }

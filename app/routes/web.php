@@ -6,6 +6,7 @@ use App\Http\Controllers\LegislacaoController;
 use App\Http\Controllers\MetricasController;
 use App\Http\Controllers\PerfilInteresseController;
 use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\PushSubscriptionController;
 use App\Models\Publicacao;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
@@ -39,6 +40,9 @@ Route::middleware('auth')->group(function () {
     Route::get('/metricas', [MetricasController::class, 'index'])
         ->middleware('admin')
         ->name('metricas.index');
+
+    Route::post('/push/subscribe', [PushSubscriptionController::class, 'store'])->name('push.subscribe');
+    Route::delete('/push/subscribe', [PushSubscriptionController::class, 'destroy'])->name('push.unsubscribe');
 
     Route::get('/assistente', [ChatController::class, 'index'])->name('chat.index');
     Route::middleware('throttle:chat')->group(function () {

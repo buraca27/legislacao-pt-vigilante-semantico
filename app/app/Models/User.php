@@ -36,4 +36,9 @@ class User extends Authenticatable
     {
         return $this->hasMany(PerfilInteresse::class);
     }
+
+    public function pushSubscriptions(): HasMany
+    {
+        return $this->hasMany(PushSubscription::class);
+    }
 }

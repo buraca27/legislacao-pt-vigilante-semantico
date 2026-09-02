@@ -12,6 +12,7 @@
         "laravel/framework": "^13.17",
         "laravel/sanctum": "^4.0",
         "laravel/tinker": "^3.0",
+        "minishlink/web-push": "^11.0",
         "pgvector/pgvector": "^0.2.2",
         "symfony/yaml": "^8.1",
         "tightenco/ziggy": "^2.0"

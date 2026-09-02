@@ -10,6 +10,7 @@ use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Vite;
 use Illuminate\Support\ServiceProvider;
+use Minishlink\WebPush\WebPush;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -44,6 +45,14 @@ class AppServiceProvider extends ServiceProvider
             repoUrl: config('legislacao.legalize_pt.repo_url'),
             repoPath: config('legislacao.legalize_pt.repo_path'),
         ));
+
+        $this->app->singleton(WebPush::class, fn () => new WebPush([
+            'VAPID' => [
+                'subject' => config('legislacao.push.vapid_subject'),
+                'publicKey' => config('legislacao.push.vapid_public_key'),
+                'privateKey' => config('legislacao.push.vapid_private_key'),
+            ],
+        ]));
     }
 
     /**
