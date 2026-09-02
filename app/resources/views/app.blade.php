@@ -6,6 +6,18 @@
 
         <title inertia>{{ config('app.name', 'Laravel') }}</title>
 
+        <!-- Modo escuro: aplicado antes do resto da página carregar/pintar
+             (inline, não em app.jsx) para não haver um flash com o tema
+             errado. Omissão = segue a preferência do sistema operativo. -->
+        <script>
+            if (
+                localStorage.getItem('tema') === 'escuro' ||
+                (!localStorage.getItem('tema') && window.matchMedia('(prefers-color-scheme: dark)').matches)
+            ) {
+                document.documentElement.classList.add('dark');
+            }
+        </script>
+
         <!-- PWA -->
         <link rel="manifest" href="/manifest.json">
         <meta name="theme-color" content="#4f46e5">

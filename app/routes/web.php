@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\ChatController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\FavoritoController;
 use App\Http\Controllers\LegislacaoController;
 use App\Http\Controllers\MetricasController;
 use App\Http\Controllers\PerfilInteresseController;
@@ -36,6 +37,13 @@ Route::middleware('auth')->group(function () {
     Route::get('/legislacao', [LegislacaoController::class, 'index'])->name('legislacao.index');
     Route::get('/legislacao/{publicacao}', [LegislacaoController::class, 'show'])->name('legislacao.show');
     Route::post('/legislacao/{publicacao}/historico-completo', [LegislacaoController::class, 'carregarHistoricoCompleto'])->name('legislacao.historico-completo');
+    Route::get('/legislacao/{publicacao}/comparar', [LegislacaoController::class, 'comparar'])->name('legislacao.comparar');
+    Route::get('/legislacao/{publicacao}/pdf', [LegislacaoController::class, 'exportarPdf'])->name('legislacao.pdf');
+    Route::get('/legislacao/{publicacao}/historico/pdf', [LegislacaoController::class, 'exportarHistoricoPdf'])->name('legislacao.historico-pdf');
+
+    Route::get('/favoritos', [FavoritoController::class, 'index'])->name('favoritos.index');
+    Route::post('/favoritos/{publicacao}', [FavoritoController::class, 'store'])->name('favoritos.store');
+    Route::delete('/favoritos/{publicacao}', [FavoritoController::class, 'destroy'])->name('favoritos.destroy');
 
     Route::get('/metricas', [MetricasController::class, 'index'])
         ->middleware('admin')

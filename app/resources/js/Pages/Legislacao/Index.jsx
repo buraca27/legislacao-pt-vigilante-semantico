@@ -1,3 +1,4 @@
+import FavoritoButton from '@/Components/FavoritoButton';
 import TipoBadge from '@/Components/TipoBadge';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, Link, router } from '@inertiajs/react';
@@ -57,7 +58,7 @@ export default function Index({
     return (
         <AuthenticatedLayout
             header={
-                <h2 className="text-xl font-semibold leading-tight text-gray-800">
+                <h2 className="text-xl font-semibold leading-tight text-gray-800 dark:text-gray-100">
                     Legislação
                 </h2>
             }
@@ -68,14 +69,14 @@ export default function Index({
                 <div className="mx-auto max-w-5xl space-y-6 sm:px-6 lg:px-8">
                     <form
                         onSubmit={aplicarFiltros}
-                        className="space-y-3 rounded-lg bg-white p-4 shadow-sm sm:rounded-lg"
+                        className="space-y-3 rounded-lg bg-white p-4 shadow-sm dark:bg-gray-800 sm:rounded-lg"
                     >
                         <input
                             type="text"
                             value={pesquisa}
                             onChange={(e) => setPesquisa(e.target.value)}
-                            placeholder="Pesquisar por título ou identificador (ex.: DRE-DL-7-2009)"
-                            className="block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500"
+                            placeholder="Pesquisar por título ou identificador (ex.: DRE-DL-7-2009) — tolerante a pequenos erros de escrita"
+                            className="block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100"
                         />
 
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -84,7 +85,7 @@ export default function Index({
                                 onChange={(e) =>
                                     setTipoEscolhido(e.target.value)
                                 }
-                                className="block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500"
+                                className="block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100"
                             >
                                 <option value="">Todos os tipos</option>
                                 {tipos.map((t) => (
@@ -95,7 +96,7 @@ export default function Index({
                             </select>
 
                             <div>
-                                <label className="mb-1 block text-xs text-gray-500">
+                                <label className="mb-1 block text-xs text-gray-500 dark:text-gray-400">
                                     Publicado desde
                                 </label>
                                 <input
@@ -104,19 +105,19 @@ export default function Index({
                                     onChange={(e) =>
                                         setInicio(e.target.value)
                                     }
-                                    className="block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500"
+                                    className="block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100"
                                 />
                             </div>
 
                             <div>
-                                <label className="mb-1 block text-xs text-gray-500">
+                                <label className="mb-1 block text-xs text-gray-500 dark:text-gray-400">
                                     Até
                                 </label>
                                 <input
                                     type="date"
                                     value={fim}
                                     onChange={(e) => setFim(e.target.value)}
-                                    className="block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500"
+                                    className="block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100"
                                 />
                             </div>
                         </div>
@@ -132,7 +133,7 @@ export default function Index({
                                 <button
                                     type="button"
                                     onClick={limparFiltros}
-                                    className="rounded-md border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+                                    className="rounded-md border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700"
                                 >
                                     Limpar filtros
                                 </button>
@@ -140,35 +141,47 @@ export default function Index({
                         </div>
                     </form>
 
-                    <div className="overflow-hidden bg-white shadow-sm sm:rounded-lg">
+                    <div className="overflow-hidden bg-white shadow-sm dark:bg-gray-800 sm:rounded-lg">
                         {publicacoes.data.length === 0 ? (
-                            <p className="p-6 text-sm text-gray-500">
+                            <p className="p-6 text-sm text-gray-500 dark:text-gray-400">
                                 Nenhuma publicação encontrada com estes
                                 filtros.
                             </p>
                         ) : (
-                            <ul className="divide-y divide-gray-200">
+                            <ul className="divide-y divide-gray-200 dark:divide-gray-700">
                                 {publicacoes.data.map((p) => (
-                                    <li key={p.id} className="p-4 hover:bg-gray-50">
+                                    <li
+                                        key={p.id}
+                                        className="flex items-center gap-2 p-4 hover:bg-gray-50 dark:hover:bg-gray-700/50"
+                                    >
                                         <Link
                                             href={route('legislacao.show', p.id)}
-                                            className="block"
+                                            className="block flex-1"
                                         >
                                             <div className="flex items-center justify-between gap-4">
-                                                <span className="font-medium text-indigo-700">
+                                                <span className="font-medium text-indigo-700 dark:text-indigo-400">
                                                     {p.titulo}
                                                 </span>
-                                                <span className="shrink-0 text-xs text-gray-500">
+                                                <span className="shrink-0 text-xs text-gray-500 dark:text-gray-400">
                                                     {p.data_publicacao}
                                                 </span>
                                             </div>
                                             <div className="mt-1.5 flex items-center gap-2">
                                                 <TipoBadge tipo={p.tipo} />
-                                                <span className="text-xs text-gray-500">
+                                                {p.serie !== 'I' && (
+                                                    <span className="rounded bg-gray-100 px-1.5 py-0.5 text-xs font-medium text-gray-600 dark:bg-gray-700 dark:text-gray-300">
+                                                        Série {p.serie}
+                                                    </span>
+                                                )}
+                                                <span className="text-xs text-gray-500 dark:text-gray-400">
                                                     {p.eli_id}
                                                 </span>
                                             </div>
                                         </Link>
+                                        <FavoritoButton
+                                            publicacaoId={p.id}
+                                            inicial={p.favorito}
+                                        />
                                     </li>
                                 ))}
                             </ul>
@@ -184,7 +197,7 @@ export default function Index({
                                     className={`rounded px-3 py-1 text-sm ${
                                         link.active
                                             ? 'bg-indigo-600 text-white'
-                                            : 'bg-white text-gray-600 hover:bg-gray-100'
+                                            : 'bg-white text-gray-600 hover:bg-gray-100 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700'
                                     } ${!link.url ? 'pointer-events-none opacity-50' : ''}`}
                                     dangerouslySetInnerHTML={{ __html: link.label }}
                                     preserveScroll

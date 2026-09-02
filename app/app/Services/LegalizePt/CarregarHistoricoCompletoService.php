@@ -21,7 +21,10 @@ use Illuminate\Support\Facades\Log;
  */
 class CarregarHistoricoCompletoService
 {
-    public function __construct(private readonly GitRepository $repo) {}
+    public function __construct(
+        private readonly GitRepository $repo,
+        private readonly DiplomaAlteradorHeuristica $heuristica,
+    ) {}
 
     /**
      * @return int número de entradas novas criadas em historico_alteracoes
@@ -64,7 +67,11 @@ class CarregarHistoricoCompletoService
                     'versao_anterior_texto' => $corpoAnterior,
                     'versao_nova_texto' => $corpoAtual,
                     'data_alteracao' => substr($commit['date'], 0, 10),
-                    'diploma_alterador_eli_id' => null,
+                    // Ver DiplomaAlteradorHeuristica — heurística, pode
+                    // errar; a UI assinala sempre isto como "provável".
+                    'diploma_alterador_eli_id' => $corpoAtual !== null
+                        ? $this->heuristica->inferir($corpoAnterior, $corpoAtual)
+                        : null,
                     'hash_commit' => $commit['hash'],
                 ]);
                 $criadas++;

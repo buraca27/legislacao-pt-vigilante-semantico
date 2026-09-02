@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\Favorito;
 use App\Models\HistoricoAlteracao;
 use App\Models\Publicacao;
 use App\Models\User;
@@ -155,5 +156,118 @@ test('pesquisa por texto combinada com filtro de tipo aplica AMBOS, não um OU g
     $response->assertInertia(fn ($page) => $page
         ->component('Legislacao/Index')
         ->has('publicacoes.data', 0)
+    );
+});
+
+test('pesquisa tolera um pequeno erro de escrita no título (pg_trgm)', function () {
+    $user = User::factory()->create();
+    Publicacao::factory()->create(['titulo' => 'Portaria sobre transportes públicos']);
+    Publicacao::factory()->create(['titulo' => 'Lei sobre pescas']);
+
+    // "Portaira" em vez de "Portaria" — ILIKE sozinho não encontraria isto.
+    $response = $this->actingAs($user)->get(route('legislacao.index', ['q' => 'Portaira']));
+
+    $response->assertOk();
+    $response->assertInertia(fn ($page) => $page
+        ->component('Legislacao/Index')
+        ->has('publicacoes.data', 1)
+        ->where('publicacoes.data.0.titulo', 'Portaria sobre transportes públicos')
+    );
+});
+
+test('marcar e desmarcar uma lei como favorita', function () {
+    $user = User::factory()->create();
+    $publicacao = Publicacao::factory()->create();
+
+    $this->actingAs($user)->post(route('favoritos.store', $publicacao));
+    $this->assertDatabaseHas('favoritos', ['user_id' => $user->id, 'publicacao_id' => $publicacao->id]);
+
+    $show = $this->actingAs($user)->get(route('legislacao.show', $publicacao));
+    $show->assertInertia(fn ($page) => $page->where('publicacao.favorito', true));
+
+    $this->actingAs($user)->delete(route('favoritos.destroy', $publicacao));
+    $this->assertDatabaseMissing('favoritos', ['user_id' => $user->id, 'publicacao_id' => $publicacao->id]);
+});
+
+test('favoritar a mesma lei duas vezes não duplica a linha', function () {
+    $user = User::factory()->create();
+    $publicacao = Publicacao::factory()->create();
+
+    $this->actingAs($user)->post(route('favoritos.store', $publicacao));
+    $this->actingAs($user)->post(route('favoritos.store', $publicacao));
+
+    expect(Favorito::where('publicacao_id', $publicacao->id)->count())->toBe(1);
+});
+
+test('a lista de favoritos só mostra os do utilizador autenticado', function () {
+    $dono = User::factory()->create();
+    $outro = User::factory()->create();
+    $minha = Publicacao::factory()->create(['titulo' => 'A minha favorita']);
+    $daOutraPessoa = Publicacao::factory()->create(['titulo' => 'Favorita de outra pessoa']);
+
+    Favorito::create(['user_id' => $dono->id, 'publicacao_id' => $minha->id]);
+    Favorito::create(['user_id' => $outro->id, 'publicacao_id' => $daOutraPessoa->id]);
+
+    $response = $this->actingAs($dono)->get(route('favoritos.index'));
+
+    $response->assertOk();
+    $response->assertInertia(fn ($page) => $page
+        ->component('Favoritos/Index')
+        ->has('favoritos.data', 1)
+        ->where('favoritos.data.0.titulo', 'A minha favorita')
+    );
+});
+
+test('exporta uma lei em PDF', function () {
+    $user = User::factory()->create();
+    $publicacao = Publicacao::factory()->create(['titulo' => 'Lei para exportar', 'texto_completo' => '# Artigo 1.º
+
+Texto.']);
+
+    $response = $this->actingAs($user)->get(route('legislacao.pdf', $publicacao));
+
+    $response->assertOk();
+    $response->assertHeader('content-type', 'application/pdf');
+});
+
+test('exporta o histórico de alterações em PDF', function () {
+    $user = User::factory()->create();
+    $publicacao = Publicacao::factory()->create();
+    HistoricoAlteracao::create([
+        'publicacao_id' => $publicacao->id,
+        'versao_anterior_texto' => 'Antes',
+        'versao_nova_texto' => 'Depois',
+        'data_alteracao' => '2024-05-01',
+        'hash_commit' => 'abc123',
+    ]);
+
+    $response = $this->actingAs($user)->get(route('legislacao.historico-pdf', $publicacao));
+
+    $response->assertOk();
+    $response->assertHeader('content-type', 'application/pdf');
+});
+
+test('comparar versões devolve as duas versões escolhidas lado a lado', function () {
+    $user = User::factory()->create();
+    $publicacao = Publicacao::factory()->create(['texto_completo' => 'Versão atual']);
+    $alteracao = HistoricoAlteracao::create([
+        'publicacao_id' => $publicacao->id,
+        'versao_anterior_texto' => 'Versão inicial',
+        'versao_nova_texto' => 'Versão intermédia',
+        'data_alteracao' => '2024-05-01',
+        'hash_commit' => 'abc123',
+    ]);
+
+    $response = $this->actingAs($user)->get(route('legislacao.comparar', [
+        'publicacao' => $publicacao,
+        'de' => 'inicial',
+        'para' => 'atual',
+    ]));
+
+    $response->assertOk();
+    $response->assertInertia(fn ($page) => $page
+        ->component('Legislacao/Comparar')
+        ->where('de.texto', 'Versão inicial')
+        ->where('para.texto', 'Versão atual')
     );
 });

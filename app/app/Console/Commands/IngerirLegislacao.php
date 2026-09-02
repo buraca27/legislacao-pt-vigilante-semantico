@@ -7,6 +7,7 @@ use App\Jobs\GerarChunksPublicacao;
 use App\Jobs\GerarEmbeddingPublicacao;
 use App\Models\HistoricoAlteracao;
 use App\Models\Publicacao;
+use App\Services\LegalizePt\DiplomaAlteradorHeuristica;
 use App\Services\LegalizePt\FrontmatterParseException;
 use App\Services\LegalizePt\GitRepository;
 use App\Services\LegalizePt\PublicacaoFrontmatter;
@@ -188,7 +189,7 @@ class IngerirLegislacao extends Command
 
             $publicacao->fill([
                 'tipo' => $novo->tipo,
-                'serie' => 'I',
+                'serie' => $novo->serie,
                 'data_publicacao' => $novo->dataPublicacao->toDateString(),
                 'titulo' => $novo->titulo,
                 'texto_completo' => $novo->corpo,
@@ -235,10 +236,15 @@ class IngerirLegislacao extends Command
                     'data_alteracao' => $commitInfo !== null
                         ? substr($commitInfo['date'], 0, 10)
                         : $novo->dataPublicacao->toDateString(),
-                    // Não determinamos automaticamente qual diploma causou
-                    // a alteração (ver README, "Limitações conhecidas") —
-                    // fica null em vez de um palpite não confiável.
-                    'diploma_alterador_eli_id' => null,
+                    // Atribuição automática por heurística (extra, fora do
+                    // F1-F9) — procura uma citação inequívoca ao diploma
+                    // alterador nas linhas que mudaram; fica null se não
+                    // encontrar exatamente uma correspondência (nunca um
+                    // palpite ambíguo). Ver DiplomaAlteradorHeuristica e a
+                    // UI (Legislacao/Show.jsx), que assinala sempre isto
+                    // como "provável", nunca como certeza.
+                    'diploma_alterador_eli_id' => app(DiplomaAlteradorHeuristica::class)
+                        ->inferir($textoAnterior, $novo->corpo),
                     'hash_commit' => $commitInfo['hash'] ?? $hashAtual,
                 ]);
             }

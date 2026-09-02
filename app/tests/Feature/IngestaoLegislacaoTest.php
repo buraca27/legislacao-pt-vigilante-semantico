@@ -111,8 +111,29 @@ test('bootstrap: ingere todas as publicações atuais do repositório', function
     expect($lei->data_publicacao->toDateString())->toBe('2009-01-12');
     expect($lei->hash_commit_origem)->not->toBeNull();
     expect($lei->texto_completo)->toContain('Aprova o Código do Trabalho');
+    // Nenhuma das leis fixture declara 'series' no frontmatter — omissão
+    // segura para 'I' (ver PublicacaoFrontmatter).
+    expect($lei->serie)->toBe('I');
 
     Queue::assertPushed(GerarEmbeddingPublicacao::class, 2);
+});
+
+test('a série é lida do frontmatter real, não fixada sempre em "I"', function () {
+    escreverLei($this->origem, 'DRE-2005-761-3089750.md', [
+        'title' => 'Portaria n.º 761/2005 (2.ª série)',
+        'identifier' => 'DRE-2005-761-3089750',
+        'rank' => 'portaria',
+        'publication_date' => '2005-07-20',
+        'series' => 'II',
+    ], 'Texto da portaria de Série II.');
+    git($this->origem, ['add', '.']);
+    git($this->origem, ['commit', '--quiet', '-m', '[new] Portaria de Série II']);
+
+    Artisan::call('legislacao:ingerir');
+
+    $portaria = Publicacao::where('eli_id', 'DRE-2005-761-3089750')->first();
+    expect($portaria)->not->toBeNull();
+    expect($portaria->serie)->toBe('II');
 });
 
 test('correr o job duas vezes seguidas não duplica publicações', function () {

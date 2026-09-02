@@ -7,14 +7,14 @@
 export default function DiffView({ hunks }) {
     if (!hunks || hunks.length === 0) {
         return (
-            <p className="text-sm text-gray-500">
+            <p className="text-sm text-gray-500 dark:text-gray-400">
                 Sem alterações de texto detetadas nesta versão.
             </p>
         );
     }
 
     return (
-        <div className="overflow-hidden rounded-md border border-gray-200 font-mono text-sm">
+        <div className="overflow-hidden rounded-md border border-gray-200 font-mono text-sm dark:border-gray-700">
             {hunks.map((blocos, hunkIndex) => (
                 <table
                     key={hunkIndex}
@@ -78,19 +78,19 @@ function renderBlocos(blocos) {
 
 function Linha({ tipo, numeroAntigo, numeroNovo, texto }) {
     const estilos = {
-        eq: 'bg-white text-gray-700',
-        ins: 'bg-green-50 text-green-900',
-        del: 'bg-red-50 text-red-900',
+        eq: 'bg-white text-gray-700 dark:bg-gray-800 dark:text-gray-300',
+        ins: 'bg-green-50 text-green-900 dark:bg-green-950 dark:text-green-300',
+        del: 'bg-red-50 text-red-900 dark:bg-red-950 dark:text-red-300',
     };
 
     const prefixo = { eq: ' ', ins: '+', del: '-' }[tipo];
 
     return (
         <tr className={estilos[tipo]}>
-            <td className="w-12 select-none border-r border-gray-100 px-2 text-right text-xs text-gray-400">
+            <td className="w-12 select-none border-r border-gray-100 px-2 text-right text-xs text-gray-400 dark:border-gray-700">
                 {numeroAntigo ?? ''}
             </td>
-            <td className="w-12 select-none border-r border-gray-100 px-2 text-right text-xs text-gray-400">
+            <td className="w-12 select-none border-r border-gray-100 px-2 text-right text-xs text-gray-400 dark:border-gray-700">
                 {numeroNovo ?? ''}
             </td>
             <td className="whitespace-pre-wrap px-3 py-0.5">

@@ -24,6 +24,7 @@ final class PublicacaoFrontmatter
         public readonly CarbonImmutable $dataPublicacao,
         public readonly string $titulo,
         public readonly string $corpo,
+        public readonly string $serie,
     ) {}
 
     public static function fromRawFile(string $raw, string $origemPath): self
@@ -80,6 +81,15 @@ final class PublicacaoFrontmatter
             dataPublicacao: $dataPublicacao,
             titulo: (string) $data['title'],
             corpo: $body,
+            // 'series' não é um campo obrigatório documentado (nem sempre
+            // presente em ficheiros mais antigos) — 'I' como omissão é
+            // seguro porque é de longe a série mais comum no repositório
+            // real (~90% numa amostra de 800 ficheiros; o resto é quase
+            // todo Série II). Antes, este valor era sempre descartado e
+            // fixado a 'I' em IngerirLegislacao.php, mesmo para os
+            // ficheiros que já traziam "series: II" no frontmatter — bug
+            // real corrigido aqui (ver README).
+            serie: isset($data['series']) ? (string) $data['series'] : 'I',
         );
     }
 }

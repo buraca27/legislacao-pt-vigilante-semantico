@@ -41,4 +41,9 @@ class User extends Authenticatable
     {
         return $this->hasMany(PushSubscription::class);
     }
+
+    public function favoritos(): HasMany
+    {
+        return $this->hasMany(Favorito::class);
+    }
 }

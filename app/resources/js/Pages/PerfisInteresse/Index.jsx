@@ -9,7 +9,7 @@ export default function Index({ perfis }) {
     return (
         <AuthenticatedLayout
             header={
-                <h2 className="text-xl font-semibold leading-tight text-gray-800">
+                <h2 className="text-xl font-semibold leading-tight text-gray-800 dark:text-gray-100">
                     Os meus perfis de interesse
                 </h2>
             }
