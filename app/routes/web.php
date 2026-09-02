@@ -55,6 +55,8 @@ Route::middleware('auth')->group(function () {
     Route::delete('/push/subscribe', [PushSubscriptionController::class, 'destroy'])->name('push.unsubscribe');
 
     Route::get('/assistente', [ChatController::class, 'index'])->name('chat.index');
+    Route::get('/assistente/{conversa}', [ChatController::class, 'show'])->name('chat.show');
+    Route::delete('/assistente/{conversa}', [ChatController::class, 'destroy'])->name('chat.destroy');
     Route::middleware('throttle:chat')->group(function () {
         Route::post('/assistente/perguntar', [ChatController::class, 'perguntar'])->name('chat.perguntar');
         Route::post('/assistente/perguntar-stream', [ChatController::class, 'perguntarStream'])->name('chat.perguntar-stream');

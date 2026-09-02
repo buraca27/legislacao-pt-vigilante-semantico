@@ -46,4 +46,9 @@ class User extends Authenticatable
     {
         return $this->hasMany(Favorito::class);
     }
+
+    public function conversas(): HasMany
+    {
+        return $this->hasMany(Conversa::class);
+    }
 }

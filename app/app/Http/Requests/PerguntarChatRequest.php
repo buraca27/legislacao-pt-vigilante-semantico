@@ -23,6 +23,12 @@ class PerguntarChatRequest extends FormRequest
             'historico' => ['sometimes', 'array', 'max:8'],
             'historico.*.autor' => ['required', 'string', 'in:utilizador,assistente'],
             'historico.*.texto' => ['required', 'string', 'max:2000'],
+            // Histórico de conversas (extra, fora do F1-F9): quando
+            // presente, a pergunta e a resposta ficam gravadas nesta
+            // conversa em vez de criarem uma nova. A pertença ao
+            // utilizador autenticado é verificada no controller, não aqui
+            // (FormRequest não tem acesso direto ao model resolvido).
+            'conversa_id' => ['sometimes', 'nullable', 'integer', 'exists:conversas,id'],
         ];
     }
 }
