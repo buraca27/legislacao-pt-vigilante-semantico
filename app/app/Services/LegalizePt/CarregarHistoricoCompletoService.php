@@ -35,6 +35,11 @@ class CarregarHistoricoCompletoService
         }
 
         $this->repo->ensureCloned();
+        // O checkout normal é raso (--depth=1, ver GitRepository::ensureCloned())
+        // — sem histórico não há o que percorrer aqui. Só esta
+        // funcionalidade específica paga o custo de o obter, e só na
+        // primeira vez que for pedida.
+        $this->repo->ensureFullHistory();
 
         $commits = $this->repo->allCommitsTouching($publicacao->origem_path);
 

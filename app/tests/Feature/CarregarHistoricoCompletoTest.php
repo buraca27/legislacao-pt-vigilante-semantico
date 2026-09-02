@@ -119,6 +119,37 @@ test('correr duas vezes não duplica entradas já existentes', function () {
     expect(HistoricoAlteracao::where('publicacao_id', $publicacao->id)->count())->toBe(2);
 });
 
+test('ensureFullHistory() converte um checkout raso em completo, e é idempotente', function () {
+    // Bug real de viabilidade de instalação: um clone completo do
+    // legalize-pt real são ~2,9GB / minutos no primeiro arranque, quase
+    // tudo histórico de commits que o F1 nem precisa (só o snapshot
+    // atual) — GitRepository::ensureCloned() usa --depth=1 por isso.
+    // Esta funcionalidade específica (histórico completo de uma lei) é a
+    // única que precisa do histórico, e só na primeira vez que for pedida.
+    //
+    // --no-local força aqui o comportamento real de um clone raso —
+    // clonar de um caminho local (o que os testes fazem, ao contrário da
+    // produção, que clona de https://github.com/...) tem um atalho por
+    // hardlinks que ignora --depth silenciosamente sem isto.
+    historicoGit(sys_get_temp_dir(), ['clone', '--quiet', '--depth=1', '--no-local', $this->origem, $this->destino]);
+
+    $ehRaso = fn () => trim(
+        Process::path($this->destino)->run(['git', 'rev-parse', '--is-shallow-repository'])->output()
+    );
+    expect($ehRaso())->toBe('true');
+
+    $repo = app(App\Services\LegalizePt\GitRepository::class);
+    $repo->ensureFullHistory();
+
+    expect($ehRaso())->toBe('false');
+
+    // Idempotente: chamar outra vez com o histórico já completo não
+    // rebenta nem tenta fazer "unshallow" a um checkout que já não é raso.
+    $repo->ensureFullHistory();
+
+    expect($ehRaso())->toBe('false');
+});
+
 test('devolve 0 sem rebentar quando a publicação não tem origem_path', function () {
     $publicacao = Publicacao::factory()->create(['origem_path' => null]);
 

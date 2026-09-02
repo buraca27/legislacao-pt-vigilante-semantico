@@ -28,6 +28,17 @@ class GitRepository
      * Garante que existe um checkout local funcional. Clona se ainda não
      * existir; não faz nada se já existir (a atualização é feita por
      * fetchAndReset()).
+     *
+     * `--depth=1`: bug real de viabilidade de instalação — um clone
+     * completo do legalize-pt real são ~2,9GB. Medido a sério (não só
+     * assumido): um clone raso do mesmo repositório real demora 4m25s e
+     * fica com 507MB — ainda uma espera real (o conteúdo atual de ~110
+     * mil ficheiros já pesa isso sozinho), mas ~83% mais pequeno, sem o
+     * histórico de commits que o F1 nem precisa. O histórico completo por
+     * lei só é pedido sob demanda (ver
+     * CarregarHistoricoCompletoService::carregar() -> ensureFullHistory()),
+     * altura em que se paga esse custo adicional uma vez, não em toda a
+     * instalação.
      */
     public function ensureCloned(): void
     {
@@ -41,11 +52,41 @@ class GitRepository
             }
         }
 
-        $result = $this->run(['git', 'clone', '--quiet', $this->repoUrl, '.'], self::CLONE_TIMEOUT_SECONDS);
+        $result = $this->run(['git', 'clone', '--quiet', '--depth=1', $this->repoUrl, '.'], self::CLONE_TIMEOUT_SECONDS);
 
         if ($result->failed()) {
             throw new LegalizePtSyncException(
                 "Falha ao clonar {$this->repoUrl}: ".trim($result->errorOutput())
+            );
+        }
+    }
+
+    /**
+     * Converte o checkout raso (ver ensureCloned()) num checkout com
+     * histórico completo — chamado só quando algo precisa mesmo de
+     * percorrer commits antigos (CarregarHistoricoCompletoService). Não
+     * faz nada se o checkout já tiver o histórico completo (idempotente;
+     * chamar isto repetidamente é seguro e barato depois da primeira vez).
+     */
+    public function ensureFullHistory(): void
+    {
+        $ehRaso = $this->run(['git', 'rev-parse', '--is-shallow-repository']);
+
+        if ($ehRaso->failed()) {
+            throw new LegalizePtSyncException(
+                'Falha ao verificar se o checkout do legalize-pt é raso: '.trim($ehRaso->errorOutput())
+            );
+        }
+
+        if (trim($ehRaso->output()) !== 'true') {
+            return; // já tem o histórico completo
+        }
+
+        $unshallow = $this->run(['git', 'fetch', '--quiet', '--unshallow', 'origin'], self::CLONE_TIMEOUT_SECONDS);
+
+        if ($unshallow->failed()) {
+            throw new LegalizePtSyncException(
+                'Falha ao obter o histórico completo do legalize-pt: '.trim($unshallow->errorOutput())
             );
         }
     }
