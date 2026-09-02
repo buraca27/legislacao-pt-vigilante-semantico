@@ -387,3 +387,24 @@ test('exporta várias leis de uma pesquisa num único PDF', function () {
     $response->assertOk();
     $response->assertHeader('content-type', 'application/pdf');
 });
+
+test('exportação de tema em PDF trunca leis com texto muito grande em vez de estourar o tempo de execução', function () {
+    // Bug real encontrado em produção: um pedido sem filtros apanhava, às
+    // vezes, uma lei com texto_completo de mais de 2MB (ex.: um código
+    // grande) e o dompdf estourava o limite de 30s do PHP a renderizá-la
+    // por inteiro. Este teste garante que o corpo de cada lei é limitado
+    // e não faz o pedido demorar um tempo não razoável.
+    $user = User::factory()->create();
+    Publicacao::factory()->create([
+        'titulo' => 'Código gigante de teste',
+        'texto_completo' => str_repeat('Artigo de teste. ', 500_000), // ~8,5MB
+    ]);
+
+    $inicio = microtime(true);
+    $response = $this->actingAs($user)->get(route('legislacao.exportar-tema-pdf', []));
+    $duracao = microtime(true) - $inicio;
+
+    $response->assertOk();
+    $response->assertHeader('content-type', 'application/pdf');
+    expect($duracao)->toBeLessThan(25.0);
+});

@@ -11,6 +11,7 @@
         .lei h2 { font-size: 13px; margin-bottom: 2px; }
         .lei .info { color: #6b7280; font-size: 10px; margin-bottom: 6px; }
         .lei .corpo { font-size: 10px; line-height: 1.4; }
+        .lei .truncado { color: #6b7280; font-style: italic; }
     </style>
 </head>
 <body>
@@ -27,10 +28,19 @@
     @endif
 
     @foreach ($publicacoes as $publicacao)
+        @php
+            $foiTruncado = mb_strlen($publicacao->texto_completo) > $limiteCaracteresPorLei;
+            $corpo = $foiTruncado
+                ? \Illuminate\Support\Str::limit($publicacao->texto_completo, $limiteCaracteresPorLei, '')
+                : $publicacao->texto_completo;
+        @endphp
         <div class="lei">
             <h2>{{ $publicacao->titulo }}</h2>
             <p class="info">{{ $publicacao->eli_id }} · {{ $publicacao->tipo }} · publicado em {{ $publicacao->data_publicacao->toDateString() }}</p>
-            <div class="corpo">{!! \Illuminate\Support\Str::markdown($publicacao->texto_completo) !!}</div>
+            <div class="corpo">{!! \Illuminate\Support\Str::markdown($corpo) !!}</div>
+            @if ($foiTruncado)
+                <p class="truncado">— texto truncado; consulta a página da lei ou exporta-a individualmente para o texto completo —</p>
+            @endif
         </div>
     @endforeach
 </body>

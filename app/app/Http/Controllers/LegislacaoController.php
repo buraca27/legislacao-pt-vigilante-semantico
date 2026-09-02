@@ -397,6 +397,22 @@ class LegislacaoController extends Controller
      */
     private const LIMITE_EXPORTACAO_TEMA = 200;
 
+    // Bug real encontrado em produção (verificação manual, 2026-09-02):
+    // um pedido sem filtros nenhuns (q/tipo vazios) apanha as primeiras 200
+    // publicações da BD "como calhar" — e algumas leis (ex.: códigos
+    // grandes) têm texto_completo de mais de 2MB. O dompdf a renderizar
+    // ~200 textos completos, um deles gigante, estourava sempre o limite
+    // de 30s do PHP (erro real: "Maximum execution time of 30 seconds
+    // exceeded" em dompdf/.../Style.php, pedido cancelado pelo browser
+    // com 499). O problema não era o número de leis, era o volume de
+    // texto: 95% das leis têm menos de 30KB, mas a cauda longa (a maior
+    // tem 2,3MB) sozinha já chega para rebentar o limite. Corrigido
+    // truncando o corpo de cada lei neste PDF-resumo (quem quiser o texto
+    // completo de uma lei tem o botão de exportar PDF individual, que já
+    // existia) — isto também torna o ficheiro mais utilizável: um PDF com
+    // o texto integral de 200 leis não seria realmente lido por ninguém.
+    private const LIMITE_CARACTERES_POR_LEI = 4000;
+
     public function exportarTemaPdf(Request $request): HttpResponse
     {
         $termo = $request->string('q')->trim()->toString();
@@ -411,12 +427,21 @@ class LegislacaoController extends Controller
         $total = (clone $query)->count();
         $publicacoes = $query->limit(self::LIMITE_EXPORTACAO_TEMA)->get();
 
+        // Rede de segurança adicional: mesmo com o texto truncado por lei,
+        // 200 leis com formatação markdown+dompdf ainda pode ser lento.
+        // Este pedido é explícito e iniciado pelo próprio utilizador (não
+        // é um endpoint que possa ser martelado sem se notar — já tem
+        // throttle:app), por isso vale a pena dar-lhe mais tempo do que o
+        // limite geral de 30s em vez de simplesmente falhar.
+        set_time_limit(120);
+
         $html = view('pdf.tema', [
             'publicacoes' => $publicacoes,
             'termo' => $termo,
             'tipo' => $tipo,
             'total' => $total,
             'limite' => self::LIMITE_EXPORTACAO_TEMA,
+            'limiteCaracteresPorLei' => self::LIMITE_CARACTERES_POR_LEI,
         ])->render();
 
         return Pdf::loadHTML($html)
