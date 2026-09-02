@@ -28,16 +28,35 @@ export default function Dashboard({ perfis, notificacoes }) {
                         </div>
 
                         {perfis.length === 0 ? (
-                            <p className="p-6 text-sm text-gray-500">
-                                Ainda não tens nenhum perfil de interesse.{' '}
-                                <Link
-                                    href={route('perfis-interesse.index')}
-                                    className="text-indigo-600 underline"
+                            <div className="flex flex-col items-center gap-3 p-10 text-center">
+                                <svg
+                                    xmlns="http://www.w3.org/2000/svg"
+                                    viewBox="0 0 24 24"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="1.5"
+                                    className="h-10 w-10 text-gray-300"
                                 >
-                                    Cria o primeiro
-                                </Link>{' '}
-                                para começares a receber alertas.
-                            </p>
+                                    <path
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        d="M12 4.5v15m7.5-7.5h-15"
+                                    />
+                                </svg>
+                                <p className="text-sm text-gray-500">
+                                    Ainda não tens nenhum perfil de
+                                    interesse.{' '}
+                                    <Link
+                                        href={route(
+                                            'perfis-interesse.index',
+                                        )}
+                                        className="text-indigo-600 underline"
+                                    >
+                                        Cria o primeiro
+                                    </Link>{' '}
+                                    para começares a receber alertas.
+                                </p>
+                            </div>
                         ) : (
                             <ul className="divide-y divide-gray-200">
                                 {perfis.map((perfil) => (
@@ -48,13 +67,25 @@ export default function Dashboard({ perfis, notificacoes }) {
                                         <span className="text-sm font-medium text-gray-900">
                                             {perfil.nome_perfil}
                                         </span>
-                                        <span className="text-xs text-gray-500">
+                                        <span className="flex items-center gap-2 text-xs text-gray-500">
                                             {perfil.notificacoes_count}{' '}
                                             {perfil.notificacoes_count === 1
                                                 ? 'notificação'
-                                                : 'notificações'}{' '}
-                                            ·{' '}
-                                            {perfil.ativo ? 'ativo' : 'inativo'}
+                                                : 'notificações'}
+                                            <span
+                                                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium ring-1 ring-inset ${
+                                                    perfil.ativo
+                                                        ? 'bg-emerald-50 text-emerald-700 ring-emerald-600/20'
+                                                        : 'bg-gray-50 text-gray-600 ring-gray-500/20'
+                                                }`}
+                                            >
+                                                <span
+                                                    className={`h-1.5 w-1.5 rounded-full ${perfil.ativo ? 'bg-emerald-500' : 'bg-gray-400'}`}
+                                                />
+                                                {perfil.ativo
+                                                    ? 'ativo'
+                                                    : 'inativo'}
+                                            </span>
                                         </span>
                                     </li>
                                 ))}
@@ -70,11 +101,28 @@ export default function Dashboard({ perfis, notificacoes }) {
                         </div>
 
                         {notificacoes.data.length === 0 ? (
-                            <p className="p-6 text-sm text-gray-500">
-                                Ainda não recebeste nenhuma notificação. Assim
-                                que uma publicação relevante para um dos teus
-                                perfis for identificada, aparece aqui.
-                            </p>
+                            <div className="flex flex-col items-center gap-3 p-10 text-center">
+                                <svg
+                                    xmlns="http://www.w3.org/2000/svg"
+                                    viewBox="0 0 24 24"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="1.5"
+                                    className="h-10 w-10 text-gray-300"
+                                >
+                                    <path
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        d="M14.857 17.082a23.848 23.848 0 0 0 5.454-1.31A8.967 8.967 0 0 1 18 9.75V9A6 6 0 0 0 6 9v.75a8.967 8.967 0 0 1-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 0 1-5.714 0m5.714 0a3 3 0 1 1-5.714 0"
+                                    />
+                                </svg>
+                                <p className="text-sm text-gray-500">
+                                    Ainda não recebeste nenhuma notificação.
+                                    Assim que uma publicação relevante para
+                                    um dos teus perfis for identificada,
+                                    aparece aqui.
+                                </p>
+                            </div>
                         ) : (
                             <ul className="divide-y divide-gray-200">
                                 {notificacoes.data.map((n) => (
@@ -90,14 +138,25 @@ export default function Dashboard({ perfis, notificacoes }) {
                                                 >
                                                     {n.publicacao_titulo}
                                                 </Link>
-                                                <p className="mt-1 text-xs text-gray-500">
-                                                    Perfil: {n.perfil_nome} ·
-                                                    Similaridade{' '}
-                                                    {Math.round(
-                                                        n.score_similaridade *
-                                                            100,
-                                                    )}
-                                                    %
+                                                <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-gray-500">
+                                                    <span>
+                                                        Perfil:{' '}
+                                                        {n.perfil_nome}
+                                                    </span>
+                                                    <span
+                                                        className={`inline-flex items-center rounded-full px-1.5 py-0.5 font-medium ring-1 ring-inset ${
+                                                            n.score_similaridade >=
+                                                            0.85
+                                                                ? 'bg-emerald-50 text-emerald-700 ring-emerald-600/20'
+                                                                : 'bg-amber-50 text-amber-700 ring-amber-600/20'
+                                                        }`}
+                                                    >
+                                                        {Math.round(
+                                                            n.score_similaridade *
+                                                                100,
+                                                        )}
+                                                        % de relevância
+                                                    </span>
                                                 </p>
                                                 {n.explicacao_gerada && (
                                                     <p className="mt-2 text-sm text-gray-700">

@@ -19,14 +19,45 @@ use Inertia\Response;
  */
 class LegislacaoController extends Controller
 {
+    // Taxonomia fixa do legalize-pt (confirmada contra os dados reais:
+    // `Publicacao::select('tipo')->distinct()->pluck('tipo')`) — fixo em
+    // código em vez de um SELECT DISTINCT a cada pedido, porque isto muda
+    // tão raramente quanto a própria classificação do legalize-pt.
+    private const TIPOS = [
+        'decreto',
+        'decreto-legislativo-regional',
+        'decreto-lei',
+        'decreto-regulamentar',
+        'decreto-regulamentar-regional',
+        'lei',
+        'lei-constitucional',
+        'lei-organica',
+        'portaria',
+        'resolucao',
+    ];
+
     public function index(Request $request): Response
     {
         $termo = $request->string('q')->trim()->toString();
+        $tipo = $request->string('tipo')->trim()->toString();
+        $dataInicio = $request->string('data_inicio')->trim()->toString();
+        $dataFim = $request->string('data_fim')->trim()->toString();
 
         $publicacoes = Publicacao::query()
-            ->when($termo !== '', fn ($query) => $query
-                ->where('titulo', 'ilike', "%{$termo}%")
-                ->orWhere('eli_id', 'ilike', "%{$termo}%"))
+            ->when($termo !== '', fn ($query) => $query->where(
+                // Agrupado explicitamente num closure aninhado — um
+                // orWhere() direto no query builder de topo "escaparia"
+                // e passaria a combinar-se por OR com os filtros de tipo/
+                // data abaixo em vez de AND, um bug real que só apareceria
+                // ao juntar aqui os novos filtros a este where() já
+                // existente.
+                fn ($q) => $q
+                    ->where('titulo', 'ilike', "%{$termo}%")
+                    ->orWhere('eli_id', 'ilike', "%{$termo}%")
+            ))
+            ->when($tipo !== '' && in_array($tipo, self::TIPOS, true), fn ($query) => $query->where('tipo', $tipo))
+            ->when($dataInicio !== '', fn ($query) => $query->whereDate('data_publicacao', '>=', $dataInicio))
+            ->when($dataFim !== '', fn ($query) => $query->whereDate('data_publicacao', '<=', $dataFim))
             ->orderByDesc('data_publicacao')
             ->paginate(20)
             ->withQueryString()
@@ -41,6 +72,10 @@ class LegislacaoController extends Controller
         return Inertia::render('Legislacao/Index', [
             'publicacoes' => $publicacoes,
             'termo' => $termo,
+            'tipo' => $tipo,
+            'dataInicio' => $dataInicio,
+            'dataFim' => $dataFim,
+            'tipos' => self::TIPOS,
         ]);
     }
 

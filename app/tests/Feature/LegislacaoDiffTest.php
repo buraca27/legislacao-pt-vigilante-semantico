@@ -103,3 +103,57 @@ test('pesquisa de legislação filtra por título', function () {
         ->where('publicacoes.data.0.titulo', 'Decreto-Lei sobre TVDE')
     );
 });
+
+test('legislação filtra por tipo', function () {
+    $user = User::factory()->create();
+    Publicacao::factory()->create(['titulo' => 'Uma lei', 'tipo' => 'lei']);
+    Publicacao::factory()->create(['titulo' => 'Uma portaria', 'tipo' => 'portaria']);
+
+    $response = $this->actingAs($user)->get(route('legislacao.index', ['tipo' => 'portaria']));
+
+    $response->assertOk();
+    $response->assertInertia(fn ($page) => $page
+        ->component('Legislacao/Index')
+        ->has('publicacoes.data', 1)
+        ->where('publicacoes.data.0.titulo', 'Uma portaria')
+    );
+});
+
+test('legislação filtra por intervalo de datas', function () {
+    $user = User::factory()->create();
+    Publicacao::factory()->create(['titulo' => 'Lei antiga', 'data_publicacao' => '2020-01-01']);
+    Publicacao::factory()->create(['titulo' => 'Lei recente', 'data_publicacao' => '2024-06-15']);
+
+    $response = $this->actingAs($user)->get(route('legislacao.index', [
+        'data_inicio' => '2024-01-01',
+        'data_fim' => '2024-12-31',
+    ]));
+
+    $response->assertOk();
+    $response->assertInertia(fn ($page) => $page
+        ->component('Legislacao/Index')
+        ->has('publicacoes.data', 1)
+        ->where('publicacoes.data.0.titulo', 'Lei recente')
+    );
+});
+
+test('pesquisa por texto combinada com filtro de tipo aplica AMBOS, não um OU global', function () {
+    // Bug real evitado: um orWhere() do termo de pesquisa não isolado num
+    // closure aninhado "escapa" e combina-se por OR com o filtro de tipo
+    // em vez de AND — esta lei bateria certo com o termo TVDE mas tem o
+    // tipo errado, por isso NÃO pode aparecer.
+    $user = User::factory()->create();
+    Publicacao::factory()->create(['titulo' => 'Decreto-Lei sobre TVDE', 'tipo' => 'decreto-lei']);
+    Publicacao::factory()->create(['titulo' => 'Lei sobre pescas', 'tipo' => 'lei']);
+
+    $response = $this->actingAs($user)->get(route('legislacao.index', [
+        'q' => 'TVDE',
+        'tipo' => 'lei',
+    ]));
+
+    $response->assertOk();
+    $response->assertInertia(fn ($page) => $page
+        ->component('Legislacao/Index')
+        ->has('publicacoes.data', 0)
+    );
+});

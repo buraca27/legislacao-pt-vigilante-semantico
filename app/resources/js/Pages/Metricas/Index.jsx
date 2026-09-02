@@ -24,7 +24,7 @@ export default function Index({ metricas }) {
                             </p>
                         ) : (
                             <div className="overflow-x-auto">
-                                <table className="min-w-full divide-y divide-gray-200 text-sm">
+                                <table className="min-w-full divide-y divide-gray-200 whitespace-nowrap text-sm">
                                     <thead className="bg-gray-50">
                                         <tr>
                                             <th className="px-4 py-2 text-left font-medium text-gray-500">

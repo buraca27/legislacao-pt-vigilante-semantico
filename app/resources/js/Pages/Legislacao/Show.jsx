@@ -1,7 +1,9 @@
 import DiffView from '@/Components/DiffView';
+import TipoBadge from '@/Components/TipoBadge';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
+import ReactMarkdown from 'react-markdown';
 
 export default function Show({ publicacao, historico }) {
     const { flash, errors } = usePage().props;
@@ -40,13 +42,27 @@ export default function Show({ publicacao, historico }) {
             <div className="py-12">
                 <div className="mx-auto max-w-4xl space-y-6 sm:px-6 lg:px-8">
                     <div className="overflow-hidden bg-white p-6 shadow-sm sm:rounded-lg">
-                        <p className="text-sm text-gray-500">
-                            {publicacao.eli_id} · {publicacao.tipo} · publicado
-                            em {publicacao.data_publicacao}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <TipoBadge tipo={publicacao.tipo} />
+                            <p className="text-sm text-gray-500">
+                                {publicacao.eli_id} · publicado em{' '}
+                                {publicacao.data_publicacao}
+                            </p>
+                        </div>
 
-                        <div className="mt-4 max-w-none whitespace-pre-wrap text-sm leading-relaxed text-gray-800">
-                            {publicacao.texto_completo}
+                        {/* O texto do legalize-pt é Markdown de facto — os
+                            "#####" antes de cada artigo são cabeçalhos, não
+                            texto literal. Antes disto, apareciam como
+                            símbolos crus no ecrã (bug real, reportado pelo
+                            utilizador ao ver o texto oficial no telemóvel).
+                            "[...]" nos artigos NÃO é um bug — é a própria
+                            convenção legislativa portuguesa para "o resto
+                            deste número/artigo mantém-se igual", por isso
+                            fica tal como está no texto oficial. */}
+                        <div className="prose prose-sm mt-4 max-w-none text-gray-800">
+                            <ReactMarkdown>
+                                {publicacao.texto_completo}
+                            </ReactMarkdown>
                         </div>
                     </div>
 
