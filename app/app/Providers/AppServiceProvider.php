@@ -46,13 +46,34 @@ class AppServiceProvider extends ServiceProvider
             repoPath: config('legislacao.legalize_pt.repo_path'),
         ));
 
-        $this->app->singleton(WebPush::class, fn () => new WebPush([
-            'VAPID' => [
-                'subject' => config('legislacao.push.vapid_subject'),
-                'publicKey' => config('legislacao.push.vapid_public_key'),
-                'privateKey' => config('legislacao.push.vapid_private_key'),
-            ],
-        ]));
+        // Bug real corrigido: o construtor de WebPush valida a chave VAPID
+        // de imediato (65 bytes decodificados) sempre que a chave 'VAPID'
+        // está presente no array de auth — mesmo com string vazia, o que
+        // rebentava (ErrorException) só de RESOLVER este singleton, antes
+        // de sequer se tentar enviar um push a sério. Isto ficou invisível
+        // localmente (o .env real tem chaves geradas), mas partia sempre
+        // o CI (.env.example, chaves vazias por omissão) e qualquer
+        // instalação nova sem `VAPID_PUBLIC_KEY`/`VAPID_PRIVATE_KEY`
+        // configuradas — como o SENTRY_LARAVEL_DSN vazio, mas sem o mesmo
+        // cuidado de "SDK inerte sem configuração". Corrigido: só passa
+        // 'VAPID' ao construtor quando as duas chaves estão preenchidas;
+        // sem elas, o WebPush constrói-se na mesma (PushSender continua a
+        // funcionar — já verifica $subscricoes->isEmpty() antes de
+        // qualquer envio), só não consegue mandar pushes reais.
+        $this->app->singleton(WebPush::class, function () {
+            $publicKey = config('legislacao.push.vapid_public_key');
+            $privateKey = config('legislacao.push.vapid_private_key');
+
+            $auth = ($publicKey && $privateKey) ? [
+                'VAPID' => [
+                    'subject' => config('legislacao.push.vapid_subject'),
+                    'publicKey' => $publicKey,
+                    'privateKey' => $privateKey,
+                ],
+            ] : [];
+
+            return new WebPush($auth);
+        });
     }
 
     /**
