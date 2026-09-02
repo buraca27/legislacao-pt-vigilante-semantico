@@ -5,6 +5,7 @@ use App\Models\HistoricoAlteracao;
 use App\Models\Publicacao;
 use App\Models\User;
 use App\Services\LegalizePt\CarregarHistoricoCompletoService;
+use App\Services\LegalizePt\GitRepository;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Queue;
 
@@ -138,7 +139,7 @@ test('ensureFullHistory() converte um checkout raso em completo, e é idempotent
     );
     expect($ehRaso())->toBe('true');
 
-    $repo = app(App\Services\LegalizePt\GitRepository::class);
+    $repo = app(GitRepository::class);
     $repo->ensureFullHistory();
 
     expect($ehRaso())->toBe('false');
