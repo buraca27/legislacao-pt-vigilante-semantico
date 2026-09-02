@@ -151,11 +151,12 @@ export default function Dashboard({ perfis, notificacoes }) {
                                                                 : 'bg-amber-50 text-amber-700 ring-amber-600/20'
                                                         }`}
                                                     >
+                                                        Similaridade{' '}
                                                         {Math.round(
                                                             n.score_similaridade *
                                                                 100,
                                                         )}
-                                                        % de relevância
+                                                        %
                                                     </span>
                                                 </p>
                                                 {n.explicacao_gerada && (
