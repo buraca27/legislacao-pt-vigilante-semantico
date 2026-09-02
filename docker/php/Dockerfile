@@ -21,6 +21,7 @@ FROM php:8.4-fpm-alpine AS app
 
 RUN apk add --no-cache \
         postgresql-dev \
+        postgresql16-client \
         icu-dev \
         oniguruma-dev \
         libzip-dev \

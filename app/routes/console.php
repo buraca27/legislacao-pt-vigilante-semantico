@@ -56,3 +56,10 @@ Schedule::command('legislacao:fechar-metricas-do-dia')
 Schedule::command('legislacao:enviar-resumo-diario')
     ->dailyAt('08:00')
     ->onOneServer();
+
+// Backups automáticos (extra, fora do F1-F9) — de madrugada, fora das
+// janelas de ingestão/embeddings mais pesadas, para não competir por CPU
+// nem apanhar a base de dados a meio de uma escrita grande.
+Schedule::command('legislacao:backup-bd')
+    ->dailyAt('04:00')
+    ->onOneServer();
