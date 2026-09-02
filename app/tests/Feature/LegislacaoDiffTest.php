@@ -4,6 +4,15 @@ use App\Models\Favorito;
 use App\Models\HistoricoAlteracao;
 use App\Models\Publicacao;
 use App\Models\User;
+use Illuminate\Support\Facades\Http;
+
+function vetorLegislacao(int $indiceComValor1, float $valor = 1.0): array
+{
+    $v = array_fill(0, 768, 0.0);
+    $v[$indiceComValor1] = $valor;
+
+    return $v;
+}
 
 test('lei sem alterações mostra o texto atual e histórico vazio', function () {
     $user = User::factory()->create();
@@ -270,4 +279,111 @@ test('comparar versões devolve as duas versões escolhidas lado a lado', functi
         ->where('de.texto', 'Versão inicial')
         ->where('para.texto', 'Versão atual')
     );
+});
+
+test('pesquisa híbrida encontra leis semanticamente parecidas mesmo sem correspondência de texto', function () {
+    $vetor = vetorLegislacao(0);
+    Http::fake(['*/embed' => Http::response(['embedding' => $vetor], 200)]);
+
+    $user = User::factory()->create();
+    $semanticamenteParecida = Publicacao::factory()->create([
+        'titulo' => 'Regime da mobilidade elétrica urbana',
+        'embedding' => $vetor,
+    ]);
+    Publicacao::factory()->create(['titulo' => 'Assunto completamente diferente', 'embedding' => vetorLegislacao(500)]);
+
+    // O termo pesquisado não aparece literalmente no título nenhum — só a
+    // pesquisa semântica pode encontrar isto.
+    $response = $this->actingAs($user)->get(route('legislacao.index', ['q' => 'carros elétricos']));
+
+    $response->assertOk();
+    $response->assertInertia(fn ($page) => $page
+        ->component('Legislacao/Index')
+        ->has('publicacoes.data', 1)
+        ->where('publicacoes.data.0.id', $semanticamenteParecida->id)
+    );
+});
+
+test('pesquisa continua a funcionar por texto quando o microserviço de embeddings está em baixo', function () {
+    Http::fake(['*/embed' => Http::response(null, 500)]);
+
+    $user = User::factory()->create();
+    Publicacao::factory()->create(['titulo' => 'Lei sobre TVDE em Portugal']);
+
+    $response = $this->actingAs($user)->get(route('legislacao.index', ['q' => 'TVDE']));
+
+    $response->assertOk();
+    $response->assertInertia(fn ($page) => $page->has('publicacoes.data', 1));
+});
+
+test('a página de uma lei mostra leis parecidas por embedding', function () {
+    $vetor = vetorLegislacao(0);
+    $user = User::factory()->create();
+    $publicacao = Publicacao::factory()->create(['embedding' => $vetor]);
+    $parecida = Publicacao::factory()->create(['titulo' => 'Lei muito parecida', 'embedding' => $vetor]);
+    Publicacao::factory()->create(['titulo' => 'Lei sem relação nenhuma', 'embedding' => vetorLegislacao(600)]);
+
+    $response = $this->actingAs($user)->get(route('legislacao.show', $publicacao));
+
+    $response->assertOk();
+    $response->assertInertia(function ($page) use ($parecida) {
+        $page->component('Legislacao/Show')->has('leisParecidas', 1);
+        expect($page->toArray()['props']['leisParecidas'][0]['id'])->toBe($parecida->id);
+    });
+});
+
+test('sem alterações nem citações, temGrafo é falso', function () {
+    $user = User::factory()->create();
+    $publicacao = Publicacao::factory()->create();
+
+    $response = $this->actingAs($user)->get(route('legislacao.show', $publicacao));
+
+    $response->assertInertia(fn ($page) => $page->where('temGrafo', false));
+});
+
+test('o grafo de citações mostra o que esta lei alterou e por quem foi alterada', function () {
+    $user = User::factory()->create();
+    $original = Publicacao::factory()->create(['eli_id' => 'DRE-L-1-2000', 'titulo' => 'Lei original']);
+    $alteradora = Publicacao::factory()->create(['eli_id' => 'DRE-L-2-2010', 'titulo' => 'Lei que altera a original']);
+    $alteradaPelaOriginal = Publicacao::factory()->create(['eli_id' => 'DRE-L-3-1990', 'titulo' => 'Lei alterada pela original']);
+
+    // A original foi alterada pela "alteradora".
+    HistoricoAlteracao::create([
+        'publicacao_id' => $original->id,
+        'versao_anterior_texto' => 'antes',
+        'versao_nova_texto' => 'depois',
+        'data_alteracao' => '2010-01-01',
+        'diploma_alterador_eli_id' => $alteradora->eli_id,
+        'hash_commit' => 'a1',
+    ]);
+    // A própria original alterou uma terceira lei.
+    HistoricoAlteracao::create([
+        'publicacao_id' => $alteradaPelaOriginal->id,
+        'versao_anterior_texto' => 'antes',
+        'versao_nova_texto' => 'depois',
+        'data_alteracao' => '2000-01-01',
+        'diploma_alterador_eli_id' => $original->eli_id,
+        'hash_commit' => 'a2',
+    ]);
+
+    $response = $this->actingAs($user)->get(route('legislacao.grafo', $original));
+
+    $response->assertOk();
+    $response->assertInertia(fn ($page) => $page
+        ->component('Legislacao/Grafo')
+        ->has('alteradaPor', 1)
+        ->where('alteradaPor.0.id', $alteradora->id)
+        ->has('alterou', 1)
+        ->where('alterou.0.id', $alteradaPelaOriginal->id)
+    );
+});
+
+test('exporta várias leis de uma pesquisa num único PDF', function () {
+    $user = User::factory()->create();
+    Publicacao::factory()->count(3)->create(['titulo' => 'Lei sobre pescas marítimas']);
+
+    $response = $this->actingAs($user)->get(route('legislacao.exportar-tema-pdf', ['q' => 'pescas']));
+
+    $response->assertOk();
+    $response->assertHeader('content-type', 'application/pdf');
 });

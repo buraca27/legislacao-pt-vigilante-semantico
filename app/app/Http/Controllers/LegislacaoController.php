@@ -2,16 +2,22 @@
 
 namespace App\Http\Controllers;
 
+use App\Exceptions\EmbeddingsServiceException;
 use App\Jobs\CarregarHistoricoCompletoLei;
+use App\Models\HistoricoAlteracao;
 use App\Models\Publicacao;
 use App\Services\Diff\DiffService;
+use App\Services\Embeddings\EmbeddingsClient;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Redirect;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
+use Pgvector\Laravel\Distance;
 use Symfony\Component\HttpFoundation\Response as HttpResponse;
 
 /**
@@ -39,6 +45,8 @@ class LegislacaoController extends Controller
         'resolucao',
     ];
 
+    public function __construct(private readonly EmbeddingsClient $embeddings) {}
+
     public function index(Request $request): Response
     {
         $termo = $request->string('q')->trim()->toString();
@@ -48,8 +56,69 @@ class LegislacaoController extends Controller
 
         $favoritoIds = $request->user()->favoritos()->pluck('publicacao_id')->all();
 
-        $publicacoes = Publicacao::query()
-            ->when($termo !== '', fn ($query) => $query->where(
+        $publicacoes = $this->filtrarPublicacoes($termo, $tipo, $dataInicio, $dataFim)
+            ->paginate(20)
+            ->withQueryString()
+            ->through(fn (Publicacao $p) => [
+                'id' => $p->id,
+                'eli_id' => $p->eli_id,
+                'tipo' => $p->tipo,
+                'serie' => $p->serie,
+                'titulo' => $p->titulo,
+                'data_publicacao' => $p->data_publicacao->toDateString(),
+                'favorito' => in_array($p->id, $favoritoIds, true),
+            ]);
+
+        return Inertia::render('Legislacao/Index', [
+            'publicacoes' => $publicacoes,
+            'termo' => $termo,
+            'tipo' => $tipo,
+            'dataInicio' => $dataInicio,
+            'dataFim' => $dataFim,
+            'tipos' => self::TIPOS,
+        ]);
+    }
+
+    /**
+     * Filtros de pesquisa partilhados entre a listagem (paginada) e a
+     * exportação de tema em PDF (não paginada, com limite à parte) — para
+     * as duas nunca divergirem sobre o que conta como "resultado desta
+     * pesquisa".
+     */
+    private function filtrarPublicacoes(string $termo, string $tipo, string $dataInicio, string $dataFim): Builder
+    {
+        // Pesquisa híbrida (extra, fora do F1-F9): além do texto/fuzzy já
+        // existente, também embeda o termo e encontra publicações
+        // semanticamente parecidas — "carro elétrico" passa a encontrar
+        // leis sobre "veículos de mobilidade elétrica" mesmo sem a palavra
+        // "carro" aparecer no título. Silenciosamente ignorado se o
+        // microserviço de embeddings estiver indisponível: a pesquisa de
+        // texto continua a funcionar sozinha, nunca falha por causa disto.
+        $idsSemanticos = [];
+        if ($termo !== '' && mb_strlen($termo) >= 5) {
+            try {
+                $vetor = $this->embeddings->embed($termo, 'query')['embedding'];
+                $idsSemanticos = Publicacao::query()
+                    ->whereNotNull('embedding')
+                    ->when($tipo !== '' && in_array($tipo, self::TIPOS, true), fn ($query) => $query->where('tipo', $tipo))
+                    ->when($dataInicio !== '', fn ($query) => $query->whereDate('data_publicacao', '>=', $dataInicio))
+                    ->when($dataFim !== '', fn ($query) => $query->whereDate('data_publicacao', '<=', $dataFim))
+                    ->nearestNeighbors('embedding', $vetor, Distance::Cosine)
+                    ->limit(15)
+                    ->get()
+                    // Só considerada "parecida" de facto — um vizinho mais
+                    // próximo ainda pode ser irrelevante (distância de
+                    // cosseno perto de 1), não faz sentido incluir tudo.
+                    ->filter(fn (Publicacao $p) => (1 - (float) $p->neighbor_distance) >= 0.75)
+                    ->pluck('id')
+                    ->all();
+            } catch (EmbeddingsServiceException $e) {
+                Log::info('Legislacao: pesquisa semântica indisponível, a usar só texto', ['erro' => $e->getMessage()]);
+            }
+        }
+
+        return Publicacao::query()
+            ->when($termo !== '' || $idsSemanticos !== [], fn ($query) => $query->where(
                 // Agrupado explicitamente num closure aninhado — um
                 // orWhere() direto no query builder de topo "escaparia"
                 // e passaria a combinar-se por OR com os filtros de tipo/
@@ -71,41 +140,26 @@ class LegislacaoController extends Controller
                 // teste manual: encontra erros de 1-2 letras sem começar a
                 // devolver palavras só vagamente parecidas.
                 fn ($q) => $q
-                    ->where('titulo', 'ilike', "%{$termo}%")
-                    ->orWhere('eli_id', 'ilike', "%{$termo}%")
-                    ->orWhereRaw('word_similarity(?, titulo) > 0.4', [$termo])
+                    ->when($termo !== '', fn ($q2) => $q2
+                        ->where('titulo', 'ilike', "%{$termo}%")
+                        ->orWhere('eli_id', 'ilike', "%{$termo}%")
+                        ->orWhereRaw('word_similarity(?, titulo) > 0.4', [$termo]))
+                    ->when($idsSemanticos !== [], fn ($q2) => $q2->orWhereIn('id', $idsSemanticos))
             ))
             ->when($tipo !== '' && in_array($tipo, self::TIPOS, true), fn ($query) => $query->where('tipo', $tipo))
             ->when($dataInicio !== '', fn ($query) => $query->whereDate('data_publicacao', '>=', $dataInicio))
             ->when($dataFim !== '', fn ($query) => $query->whereDate('data_publicacao', '<=', $dataFim))
             // Com um termo de pesquisa, os resultados mais parecidos
-            // (correspondência exata ou quase) aparecem primeiro; sem
-            // termo, mantém-se a ordem cronológica original.
+            // (correspondência exata ou quase) aparecem primeiro; os que só
+            // vieram da pesquisa semântica (word_similarity ~0) ficam mais
+            // abaixo — a ordem lê-se como "melhores primeiro", tanto por
+            // texto como por significado. Sem termo, mantém-se a ordem
+            // cronológica original.
             ->when(
                 $termo !== '',
                 fn ($query) => $query->orderByRaw('word_similarity(?, titulo) DESC', [$termo])->orderByDesc('data_publicacao'),
                 fn ($query) => $query->orderByDesc('data_publicacao')
-            )
-            ->paginate(20)
-            ->withQueryString()
-            ->through(fn (Publicacao $p) => [
-                'id' => $p->id,
-                'eli_id' => $p->eli_id,
-                'tipo' => $p->tipo,
-                'serie' => $p->serie,
-                'titulo' => $p->titulo,
-                'data_publicacao' => $p->data_publicacao->toDateString(),
-                'favorito' => in_array($p->id, $favoritoIds, true),
-            ]);
-
-        return Inertia::render('Legislacao/Index', [
-            'publicacoes' => $publicacoes,
-            'termo' => $termo,
-            'tipo' => $tipo,
-            'dataInicio' => $dataInicio,
-            'dataFim' => $dataFim,
-            'tipos' => self::TIPOS,
-        ]);
+            );
     }
 
     public function show(Request $request, Publicacao $publicacao, DiffService $diffService): Response
@@ -146,6 +200,81 @@ class LegislacaoController extends Controller
                 'favorito' => $request->user()->favoritos()->where('publicacao_id', $publicacao->id)->exists(),
             ],
             'historico' => $historico,
+            'temGrafo' => $historico->isNotEmpty() || HistoricoAlteracao::where('diploma_alterador_eli_id', $publicacao->eli_id)->exists(),
+            'leisParecidas' => $this->leisParecidas($publicacao),
+        ]);
+    }
+
+    /**
+     * "Leis parecidas com esta" (extra, fora do F1-F9) — vizinhos mais
+     * próximos pelo embedding do documento inteiro (o mesmo que a F4 já
+     * usa para o matching de perfis), não uma funcionalidade nova de
+     * geração de embeddings. Threshold mais alto do que a pesquisa híbrida
+     * (0,8 vs. 0,75) porque aqui não há um termo de pesquisa a validar a
+     * relevância — só a proximidade no espaço vetorial, por isso mais
+     * conservador para não sugerir leis só vagamente relacionadas.
+     */
+    private function leisParecidas(Publicacao $publicacao): array
+    {
+        if ($publicacao->embedding === null) {
+            return [];
+        }
+
+        return Publicacao::query()
+            ->whereNotNull('embedding')
+            ->where('id', '!=', $publicacao->id)
+            ->nearestNeighbors('embedding', $publicacao->embedding, Distance::Cosine)
+            ->limit(5)
+            ->get()
+            ->map(fn (Publicacao $p) => [
+                'id' => $p->id,
+                'titulo' => $p->titulo,
+                'tipo' => $p->tipo,
+                'score_similaridade' => round(1 - (float) $p->neighbor_distance, 4),
+            ])
+            ->filter(fn (array $p) => $p['score_similaridade'] >= 0.8)
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Grafo de citações (extra, fora do F1-F9) — quais diplomas alteraram
+     * esta lei, e quais leis esta própria lei alterou (pesquisa inversa
+     * por `diploma_alterador_eli_id`, atribuído pela heurística de
+     * DiplomaAlteradorHeuristica). Um só salto a partir da lei atual, não
+     * um grafo completo do corpus — mantém-se legível e a query barata.
+     */
+    public function grafo(Publicacao $publicacao): Response
+    {
+        $alteradaPor = $publicacao->historicoAlteracoes()
+            ->whereNotNull('diploma_alterador_eli_id')
+            ->get()
+            ->pluck('diploma_alterador_eli_id')
+            ->unique();
+
+        $alterou = HistoricoAlteracao::where('diploma_alterador_eli_id', $publicacao->eli_id)
+            ->with('publicacao:id,eli_id,titulo')
+            ->get()
+            ->pluck('publicacao')
+            ->filter()
+            ->unique('id');
+
+        $titulosAlteradores = Publicacao::whereIn('eli_id', $alteradaPor)->get(['id', 'eli_id', 'titulo']);
+
+        return Inertia::render('Legislacao/Grafo', [
+            'publicacao' => [
+                'id' => $publicacao->id,
+                'eli_id' => $publicacao->eli_id,
+                'titulo' => $publicacao->titulo,
+            ],
+            'alteradaPor' => $titulosAlteradores->map(fn (Publicacao $p) => [
+                'id' => $p->id,
+                'titulo' => $p->titulo,
+            ])->values(),
+            'alterou' => $alterou->map(fn (Publicacao $p) => [
+                'id' => $p->id,
+                'titulo' => $p->titulo,
+            ])->values(),
         ]);
     }
 
@@ -256,5 +385,41 @@ class LegislacaoController extends Controller
 
         return Pdf::loadHTML($html)
             ->download("{$publicacao->eli_id}-historico.pdf");
+    }
+
+    /**
+     * Exportar todas as leis de um "tema" (a pesquisa/filtros atuais da
+     * Legislação) num único PDF (extra, fora do F1-F9) — mesmos filtros
+     * de `index()`, sem paginação. Limite explícito (200) para nunca gerar
+     * um PDF de milhares de páginas sem aviso nenhum — se houver mais
+     * resultados do que isso, a mensagem diz exatamente quantos ficaram de
+     * fora, em vez de silenciosamente cortar.
+     */
+    private const LIMITE_EXPORTACAO_TEMA = 200;
+
+    public function exportarTemaPdf(Request $request): HttpResponse
+    {
+        $termo = $request->string('q')->trim()->toString();
+        $tipo = $request->string('tipo')->trim()->toString();
+        $dataInicio = $request->string('data_inicio')->trim()->toString();
+        $dataFim = $request->string('data_fim')->trim()->toString();
+
+        // clone() em vez de chamar filtrarPublicacoes() duas vezes — evita
+        // uma segunda chamada HTTP ao microserviço de embeddings só para
+        // contar quantos resultados existem.
+        $query = $this->filtrarPublicacoes($termo, $tipo, $dataInicio, $dataFim);
+        $total = (clone $query)->count();
+        $publicacoes = $query->limit(self::LIMITE_EXPORTACAO_TEMA)->get();
+
+        $html = view('pdf.tema', [
+            'publicacoes' => $publicacoes,
+            'termo' => $termo,
+            'tipo' => $tipo,
+            'total' => $total,
+            'limite' => self::LIMITE_EXPORTACAO_TEMA,
+        ])->render();
+
+        return Pdf::loadHTML($html)
+            ->download('legislacao-tema.pdf');
     }
 }

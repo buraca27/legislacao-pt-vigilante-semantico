@@ -42,6 +42,8 @@ Route::middleware('auth')->group(function () {
     Route::get('/legislacao/{publicacao}/comparar', [LegislacaoController::class, 'comparar'])->name('legislacao.comparar');
     Route::get('/legislacao/{publicacao}/pdf', [LegislacaoController::class, 'exportarPdf'])->name('legislacao.pdf');
     Route::get('/legislacao/{publicacao}/historico/pdf', [LegislacaoController::class, 'exportarHistoricoPdf'])->name('legislacao.historico-pdf');
+    Route::get('/legislacao/{publicacao}/grafo', [LegislacaoController::class, 'grafo'])->name('legislacao.grafo');
+    Route::get('/legislacao-exportar/pdf', [LegislacaoController::class, 'exportarTemaPdf'])->name('legislacao.exportar-tema-pdf');
 
     Route::get('/favoritos', [FavoritoController::class, 'index'])->name('favoritos.index');
     Route::post('/favoritos/{publicacao}', [FavoritoController::class, 'store'])->name('favoritos.store');

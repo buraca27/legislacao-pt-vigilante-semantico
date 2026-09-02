@@ -6,7 +6,7 @@ import { Head, Link, router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 
-export default function Show({ publicacao, historico }) {
+export default function Show({ publicacao, historico, temGrafo, leisParecidas }) {
     const { flash, errors } = usePage().props;
     const [aCarregar, setACarregar] = useState(false);
 
@@ -119,20 +119,32 @@ export default function Show({ publicacao, historico }) {
                                         ? 'A carregar...'
                                         : 'Carregar histórico completo'}
                                 </button>
-                                {historico.length > 0 && (
-                                    <div className="flex gap-2">
-                                        <Link
-                                            href={route('legislacao.comparar', publicacao.id)}
-                                            className="text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400"
-                                        >
-                                            Comparar versões
-                                        </Link>
-                                        <a
-                                            href={route('legislacao.historico-pdf', publicacao.id)}
-                                            className="text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400"
-                                        >
-                                            Exportar histórico em PDF
-                                        </a>
+                                {(historico.length > 0 || temGrafo) && (
+                                    <div className="flex flex-wrap justify-end gap-2">
+                                        {historico.length > 0 && (
+                                            <>
+                                                <Link
+                                                    href={route('legislacao.comparar', publicacao.id)}
+                                                    className="text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+                                                >
+                                                    Comparar versões
+                                                </Link>
+                                                <a
+                                                    href={route('legislacao.historico-pdf', publicacao.id)}
+                                                    className="text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+                                                >
+                                                    Exportar histórico em PDF
+                                                </a>
+                                            </>
+                                        )}
+                                        {temGrafo && (
+                                            <Link
+                                                href={route('legislacao.grafo', publicacao.id)}
+                                                className="text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+                                            >
+                                                Ver grafo de citações
+                                            </Link>
+                                        )}
                                     </div>
                                 )}
                             </div>
@@ -164,6 +176,33 @@ export default function Show({ publicacao, historico }) {
                             </div>
                         )}
                     </div>
+
+                    {leisParecidas.length > 0 && (
+                        <div className="overflow-hidden bg-white shadow-sm dark:bg-gray-800 sm:rounded-lg">
+                            <div className="border-b border-gray-200 p-6 dark:border-gray-700">
+                                <h2 className="text-lg font-medium text-gray-900 dark:text-gray-100">
+                                    Leis parecidas com esta
+                                </h2>
+                                <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">
+                                    Por proximidade semântica (embedding), não por partilharem palavras no título.
+                                </p>
+                            </div>
+                            <ul className="divide-y divide-gray-200 dark:divide-gray-700">
+                                {leisParecidas.map((lei) => (
+                                    <li key={lei.id} className="p-4 hover:bg-gray-50 dark:hover:bg-gray-700/50">
+                                        <Link href={route('legislacao.show', lei.id)} className="flex items-center justify-between gap-4">
+                                            <span className="font-medium text-indigo-700 dark:text-indigo-400">
+                                                {lei.titulo}
+                                            </span>
+                                            <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-600/20 dark:bg-emerald-950 dark:text-emerald-400 dark:ring-emerald-500/30">
+                                                {Math.round(lei.score_similaridade * 100)}%
+                                            </span>
+                                        </Link>
+                                    </li>
+                                ))}
+                            </ul>
+                        </div>
+                    )}
                 </div>
             </div>
         </AuthenticatedLayout>

@@ -1,4 +1,5 @@
 import FavoritoButton from '@/Components/FavoritoButton';
+import Realce from '@/Components/Realce';
 import TipoBadge from '@/Components/TipoBadge';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, Link, router } from '@inertiajs/react';
@@ -141,6 +142,22 @@ export default function Index({
                         </div>
                     </form>
 
+                    {publicacoes.data.length > 0 && (
+                        <div className="flex justify-end">
+                            <a
+                                href={route('legislacao.exportar-tema-pdf', {
+                                    q: termo,
+                                    tipo,
+                                    data_inicio: dataInicio,
+                                    data_fim: dataFim,
+                                })}
+                                className="text-sm font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+                            >
+                                Exportar estes resultados em PDF
+                            </a>
+                        </div>
+                    )}
+
                     <div className="overflow-hidden bg-white shadow-sm dark:bg-gray-800 sm:rounded-lg">
                         {publicacoes.data.length === 0 ? (
                             <p className="p-6 text-sm text-gray-500 dark:text-gray-400">
@@ -160,7 +177,7 @@ export default function Index({
                                         >
                                             <div className="flex items-center justify-between gap-4">
                                                 <span className="font-medium text-indigo-700 dark:text-indigo-400">
-                                                    {p.titulo}
+                                                    <Realce texto={p.titulo} termo={termo} />
                                                 </span>
                                                 <span className="shrink-0 text-xs text-gray-500 dark:text-gray-400">
                                                     {p.data_publicacao}
