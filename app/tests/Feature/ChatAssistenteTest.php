@@ -68,6 +68,67 @@ test('responde com base numa publicação relevante e cita a fonte', function ()
     });
 });
 
+test('uma sigla literal na pergunta (ex.: TVDE) encontra a lei certa mesmo quando os seus chunks ficam fora da janela puramente semântica', function () {
+    // Bug real reportado pelo utilizador: "O que regula a atividade de
+    // TVDE em Portugal?" devolvia leis sobre TELEVISÃO, não a Lei
+    // n.º 45/2018 (a real regulação do TVDE). Investigação a sério (não
+    // assumida) mostrou que a causa raiz é o índice HNSW aproximado a
+    // falhar o recall para esta pergunta (ver docblock de
+    // extrairSiglas()) — impossível de reproduzir tal-e-qual num teste
+    // Pest contra uma tabela pequena (a pesquisa aí é exata, sem
+    // aproximação). Este teste cobre, em vez disso, uma variante real e
+    // determinística do MESMO tipo de falha: `candidatosViaChunks()` pede
+    // só os `$maxFontes * 4` chunks (não publicações!) mais próximos —
+    // uma única lei com muitos chunks quase todos igualmente relevantes
+    // pode, sozinha, esgotar essa janela a nível de CHUNK, excluindo por
+    // completo os chunks de outra lei genuinamente relevante que nunca
+    // chegou a ser vista nessa consulta.
+    $vetorPergunta = array_fill(0, 768, 0.0);
+    $vetorPergunta[0] = 1.0;
+
+    // Uma única lei "dominante", com mais chunks do que a janela
+    // max_fontes*4 (20, com max_fontes=5 — ver .env local), todos com
+    // similaridade perfeita — esgota sozinha a consulta semântica ao
+    // nível do chunk, antes de group-by por publicação.
+    $publicacaoDominante = Publicacao::factory()->create(['titulo' => 'Lei da Televisão (isco)']);
+    for ($i = 0; $i < 25; $i++) {
+        PublicacaoChunk::create([
+            'publicacao_id' => $publicacaoDominante->id,
+            'ordem' => $i,
+            'texto' => "Chunk {$i} de uma lei sem relação real com a pergunta.",
+            'embedding' => $vetorPergunta,
+        ]);
+    }
+
+    // A lei certa: só 85% de similaridade (acima do threshold de 0.8),
+    // com a sigla "TVDE" literalmente no texto do chunk — como a Lei
+    // n.º 45/2018 real.
+    $vetorLeiCerta = array_fill(0, 768, 0.0);
+    $vetorLeiCerta[0] = 0.85;
+    $vetorLeiCerta[1] = sqrt(1 - 0.85 ** 2);
+    criarPublicacaoComChunk(
+        ['titulo' => 'Lei n.º 45/2018'],
+        $vetorLeiCerta,
+        'Regime jurídico da atividade de TVDE — transporte individual e remunerado de passageiros.'
+    );
+
+    Http::fake([
+        '*/embed' => Http::response(['embedding' => $vetorPergunta], 200),
+        '*/chat/completions' => Http::response([
+            'choices' => [['message' => ['content' => 'A Lei n.º 45/2018 regula o TVDE [1].']]],
+        ], 200),
+    ]);
+
+    $user = User::factory()->create();
+    $response = $this->actingAs($user)->postJson('/assistente/perguntar', [
+        'pergunta' => 'O que regula a atividade de TVDE em Portugal?',
+    ]);
+
+    $response->assertOk();
+    $titulos = collect($response->json('fontes'))->pluck('titulo');
+    expect($titulos)->toContain('Lei n.º 45/2018');
+});
+
 test('por omissão pede ao LLM para não "pensar" (raciocínio interno desligado)', function () {
     // Pedido explícito do utilizador: "quero que a IA pense menos" — ver
     // config/legislacao.php ('chat.thinking') e

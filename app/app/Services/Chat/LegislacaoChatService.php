@@ -115,7 +115,7 @@ class LegislacaoChatService
         $maxFontes = (int) config('legislacao.chat.max_fontes');
         $threshold = (float) config('legislacao.chat.threshold_minimo');
 
-        return $this->candidatosViaChunks($vetor, $maxFontes, $threshold)
+        return $this->candidatosViaChunks($vetor, $maxFontes, $threshold, $pergunta)
             ->concat($this->candidatosSemChunks($vetor, $maxFontes, $threshold))
             ->sortByDesc('score_similaridade')
             ->take($maxFontes)
@@ -123,18 +123,73 @@ class LegislacaoChatService
     }
 
     /**
+     * Sigla real encontrada e reportada pelo utilizador: "O que regula a
+     * atividade de TVDE em Portugal?" devolvia leis sobre TELEVISÃO (Lei
+     * n.º 27/2007, "Lei da televisão"), não a Lei n.º 45/2018 (a real
+     * regulação do TVDE — transporte individual e remunerado de
+     * passageiros). Investigado a sério, não assumido — a causa raiz NÃO
+     * é (só) o `multilingual-e5-base` confundir a sigla: uma pesquisa
+     * exata por força bruta (`SET enable_indexscan = off`) confirma que a
+     * Lei n.º 59/2026 (que altera a 45/2018) tem o MELHOR resultado
+     * verdadeiro para esta pergunta, 84,82% — mas o índice HNSW
+     * (aproximado, ver migration `..._add_ann_indexes_to_embeddings`)
+     * falhava por completo em encontrá-la, mesmo dentro de uma janela de
+     * 20-32 candidatos e mesmo com `hnsw.ef_search` a 200; só recuperava
+     * parcialmente a partir de 1000 (ver migration
+     * `..._increase_hnsw_ef_search` para os números medidos). Ou seja: a
+     * causa principal é uma falha de recall do índice aproximado para
+     * esta pergunta concreta, não (só) uma limitação do modelo de
+     * embeddings. Correção cirúrgica que não depende de afinar
+     * `ef_search` (caro para TODAS as pesquisas semânticas da app, e
+     * mesmo assim não recuperava por completo este caso): quando a
+     * pergunta contém uma sigla em maiúsculas (ex.: TVDE, IVA, IRS —
+     * regex `[A-ZÀ-Ú]{2,}`), procura-se TAMBÉM, explicitamente, chunks
+     * que contenham essa sigla literalmente (`ILIKE`) — uma subquery
+     * filtrada e pequena o suficiente para não depender da aproximação do
+     * HNSW, ordenados pela mesma distância semântica. Mesmo mecanismo,
+     * cirurgicamente mais restrito, que já existe na pesquisa híbrida de
+     * `LegislacaoController::filtrarPublicacoes`.
+     *
+     * @return list<string>
+     */
+    private function extrairSiglas(string $pergunta): array
+    {
+        preg_match_all('/\b[A-ZÀ-Ú]{2,}\b/u', $pergunta, $matches);
+
+        return array_slice(array_unique($matches[0]), 0, 5);
+    }
+
+    /**
      * @return Collection<int, Publicacao>
      */
-    private function candidatosViaChunks(array $vetor, int $maxFontes, float $threshold): Collection
+    private function candidatosViaChunks(array $vetor, int $maxFontes, float $threshold, string $pergunta = ''): Collection
     {
         // Pede mais chunks do que o número final de fontes: uma lei longa
         // pode ter vários chunks relevantes, mas só queremos UMA entrada
         // por lei (a do seu melhor chunk) na lista final de fontes.
-        $melhorChunkPorPublicacao = PublicacaoChunk::query()
+        $chunksSemanticos = PublicacaoChunk::query()
             ->whereNotNull('embedding')
             ->nearestNeighbors('embedding', $vetor, Distance::Cosine)
             ->take($maxFontes * 4)
-            ->get()
+            ->get();
+
+        // Ver docblock de extrairSiglas() — reforço de recall para siglas
+        // (TVDE, IVA, IRS, ...) que a pesquisa semântica pura pode não
+        // discriminar bem, mesmo quando o texto as contém literalmente.
+        $siglas = $this->extrairSiglas($pergunta);
+        $chunksLiterais = $siglas === [] ? collect() : PublicacaoChunk::query()
+            ->whereNotNull('embedding')
+            ->where(function ($query) use ($siglas) {
+                foreach ($siglas as $sigla) {
+                    $query->orWhere('texto', 'ilike', '%'.$sigla.'%');
+                }
+            })
+            ->nearestNeighbors('embedding', $vetor, Distance::Cosine)
+            ->take($maxFontes * 2)
+            ->get();
+
+        $melhorChunkPorPublicacao = $chunksSemanticos->concat($chunksLiterais)
+            ->unique('id')
             ->map(function (PublicacaoChunk $chunk) {
                 $chunk->score_similaridade = 1 - (float) $chunk->neighbor_distance;
 
