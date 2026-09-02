@@ -9,6 +9,11 @@
 # (CPU), que é o caminho reprodutível para quem clonar este repositório.
 docker-compose.override.yml
 
+# Certificado TLS local (mkcert) e a sua chave privada — específicos desta
+# máquina/rede, nunca para versionar. Ver docker/nginx/certs/README.md
+# para regenerar.
+docker/nginx/certs/*.pem
+
 # Repositório legalize-pt clonado localmente fora do Docker (quando se
 # corre `php artisan legislacao:ingerir` diretamente no host).
 /app/storage/app/legalize-pt/
