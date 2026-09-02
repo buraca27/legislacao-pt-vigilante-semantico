@@ -23,3 +23,15 @@ createInertiaApp({
         color: '#4B5563',
     },
 });
+
+// PWA (extra, fora do F1-F9): regista o service worker se o browser
+// suportar — condicional em vez de assumido, porque nem todo o browser
+// tem `serviceWorker` (ex.: Safari mais antigo) e tentar registar sem
+// isto rebentava com um erro no arranque nesses casos.
+if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/sw.js').catch((erro) => {
+            console.error('Falha ao registar o service worker:', erro);
+        });
+    });
+}
