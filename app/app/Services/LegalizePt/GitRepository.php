@@ -19,6 +19,16 @@ class GitRepository
 
     private const COMMAND_TIMEOUT_SECONDS = 60;
 
+    // git reset --hard sobre o checkout inteiro (hoje ~164 mil ficheiros
+    // sob pt/, e a crescer) é bem mais lento do que os outros comandos
+    // desta classe — medido a sério: 1m24s. O timeout genérico de 60s
+    // rebentava com isto sempre que corria a sério (não nos testes, que
+    // usam fixtures pequenas), e um `.git/index.lock` deixado para trás
+    // por essa falha bloqueava TODAS as corridas seguintes — descoberto
+    // ao investigar porque é que a base de dados de produção tinha ficado
+    // vazia. 300s dá margem generosa sobre o pior caso medido.
+    private const RESET_TIMEOUT_SECONDS = 300;
+
     public function __construct(
         private readonly string $repoUrl,
         private readonly string $repoPath,
@@ -100,6 +110,8 @@ class GitRepository
      */
     public function fetchAndReset(string $branch = 'main'): void
     {
+        $this->removerLockObsoleto();
+
         $fetch = $this->run(['git', 'fetch', '--quiet', 'origin', $branch], self::CLONE_TIMEOUT_SECONDS);
         if ($fetch->failed()) {
             throw new LegalizePtSyncException(
@@ -107,12 +119,49 @@ class GitRepository
             );
         }
 
-        $reset = $this->run(['git', 'reset', '--quiet', '--hard', "origin/{$branch}"]);
+        $reset = $this->run(['git', 'reset', '--quiet', '--hard', "origin/{$branch}"], self::RESET_TIMEOUT_SECONDS);
         if ($reset->failed()) {
             throw new LegalizePtSyncException(
                 'Falha ao aplicar (reset) a atualização do legalize-pt: '.trim($reset->errorOutput())
             );
         }
+    }
+
+    /**
+     * Bug real corrigido: se uma corrida anterior do `git reset` (ou
+     * `fetch`) fosse morta ao exceder o timeout (`ProcessTimedOutException`
+     * envia SIGTERM/SIGKILL ao processo), o git podia deixar
+     * `.git/index.lock` para trás, sem o ter conseguido limpar sozinho.
+     * Todas as corridas seguintes falhavam de imediato com "Unable to
+     * create '.git/index.lock': File exists" — silenciosamente, todas as
+     * horas, sem nunca recuperar sozinho. Descoberto ao investigar porque
+     * é que a base de dados de produção tinha ficado vazia (ver README).
+     *
+     * Seguro remover: este processo é o único escritor deste checkout
+     * (`Schedule::command('legislacao:ingerir')->withoutOverlapping()`
+     * garante que nunca há duas corridas em simultâneo) — um lock mais
+     * velho do que o pior timeout configurado nesta classe só pode ser
+     * lixo deixado por uma corrida anterior, nunca um processo genuíno
+     * ainda a decorrer.
+     */
+    private function removerLockObsoleto(): void
+    {
+        $lock = $this->repoPath.DIRECTORY_SEPARATOR.'.git'.DIRECTORY_SEPARATOR.'index.lock';
+
+        if (! file_exists($lock)) {
+            return;
+        }
+
+        $idadeSegundos = time() - (int) filemtime($lock);
+        if ($idadeSegundos <= self::RESET_TIMEOUT_SECONDS) {
+            return; // pode ainda ser um processo genuíno em curso
+        }
+
+        Log::warning('GitRepository: .git/index.lock obsoleto encontrado e removido', [
+            'idade_segundos' => $idadeSegundos,
+        ]);
+
+        @unlink($lock);
     }
 
     public function headHash(): string
