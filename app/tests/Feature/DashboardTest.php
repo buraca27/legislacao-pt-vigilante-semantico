@@ -67,3 +67,33 @@ test('a lista de notificações do dashboard é paginada', function () {
         expect($props['notificacoes']['total'])->toBe(15);
     });
 });
+
+test('o gráfico de notificações por dia tem 14 dias, sem buracos, e conta só o utilizador autenticado', function () {
+    $dono = User::factory()->create();
+    $outro = User::factory()->create();
+    $perfilDono = PerfilInteresse::factory()->for($dono)->create();
+    $perfilOutro = PerfilInteresse::factory()->for($outro)->create();
+
+    NotificacaoEnviada::create([
+        'perfil_interesse_id' => $perfilDono->id,
+        'publicacao_id' => Publicacao::factory()->create()->id,
+        'score_similaridade' => 0.9,
+        'enviado_em' => now(),
+    ]);
+    NotificacaoEnviada::create([
+        'perfil_interesse_id' => $perfilOutro->id,
+        'publicacao_id' => Publicacao::factory()->create()->id,
+        'score_similaridade' => 0.9,
+        'enviado_em' => now(),
+    ]);
+
+    $response = $this->actingAs($dono)->get(route('dashboard'));
+
+    $response->assertOk();
+    $response->assertInertia(function ($page) {
+        $porDia = $page->toArray()['props']['notificacoesPorDia'];
+        expect($porDia)->toHaveCount(14);
+        expect(collect($porDia)->sum('total'))->toBe(1); // só a notificação do próprio dono
+        expect(collect($porDia)->last()['data'])->toBe(now()->toDateString());
+    });
+});

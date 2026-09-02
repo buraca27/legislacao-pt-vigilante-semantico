@@ -51,28 +51,28 @@ export default function PerfilCard({ perfil }) {
     };
 
     return (
-        <div className="border-b border-gray-200 p-6 last:border-b-0">
+        <div className="border-b border-gray-200 p-6 last:border-b-0 dark:border-gray-700">
             {!aEditar ? (
                 <div className="flex items-start justify-between gap-4">
                     <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
-                            <h3 className="text-base font-semibold text-gray-900">
+                            <h3 className="text-base font-semibold text-gray-900 dark:text-gray-100">
                                 {perfil.nome_perfil}
                             </h3>
                             <span
                                 className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${
                                     perfil.ativo
-                                        ? 'bg-green-100 text-green-800'
-                                        : 'bg-gray-100 text-gray-600'
+                                        ? 'bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300'
+                                        : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300'
                                 }`}
                             >
                                 {perfil.ativo ? 'Ativo' : 'Inativo'}
                             </span>
                         </div>
-                        <p className="mt-1 text-sm text-gray-600">
+                        <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">
                             {perfil.descricao_texto}
                         </p>
-                        <p className="mt-2 text-xs text-gray-500">
+                        <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
                             Threshold: {perfil.threshold_similaridade} ·{' '}
                             {perfil.notificacoes_count}{' '}
                             {perfil.notificacoes_count === 1
@@ -111,7 +111,7 @@ export default function PerfilCard({ perfil }) {
                         <InputLabel htmlFor={`descricao_${perfil.id}`} value="Descrição" />
                         <textarea
                             id={`descricao_${perfil.id}`}
-                            className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500"
+                            className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100"
                             rows={4}
                             value={data.descricao_texto}
                             onChange={(e) => setData('descricao_texto', e.target.value)}
@@ -161,10 +161,10 @@ export default function PerfilCard({ perfil }) {
 
             <Modal show={confirmarRemocao} onClose={() => setConfirmarRemocao(false)}>
                 <div className="p-6">
-                    <h2 className="text-lg font-medium text-gray-900">
+                    <h2 className="text-lg font-medium text-gray-900 dark:text-gray-100">
                         Apagar o perfil "{perfil.nome_perfil}"?
                     </h2>
-                    <p className="mt-1 text-sm text-gray-600">
+                    <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">
                         Esta ação não pode ser desfeita. O histórico de
                         notificações já enviadas para este perfil também é
                         apagado.

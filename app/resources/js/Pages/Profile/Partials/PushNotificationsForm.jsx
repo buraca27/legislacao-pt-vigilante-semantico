@@ -113,10 +113,10 @@ export default function PushNotificationsForm({ className = '' }) {
     return (
         <section className={className}>
             <header>
-                <h2 className="text-lg font-medium text-gray-900">
+                <h2 className="text-lg font-medium text-gray-900 dark:text-gray-100">
                     Notificações push
                 </h2>
-                <p className="mt-1 text-sm text-gray-600">
+                <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">
                     Recebe um aviso diretamente neste dispositivo quando uma
                     publicação relevante para um dos teus perfis for
                     encontrada — além do email, não em vez dele.

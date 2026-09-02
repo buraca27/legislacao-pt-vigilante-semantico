@@ -21,10 +21,10 @@ export default function CriarPerfilForm({ className = '' }) {
     return (
         <section className={className}>
             <header>
-                <h2 className="text-lg font-medium text-gray-900">
+                <h2 className="text-lg font-medium text-gray-900 dark:text-gray-100">
                     Criar novo perfil de interesse
                 </h2>
-                <p className="mt-1 text-sm text-gray-600">
+                <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">
                     Descreve, em texto livre, a área que te interessa
                     acompanhar. É este texto que é comparado semanticamente
                     com cada publicação nova do Diário da República — quanto
@@ -53,7 +53,7 @@ export default function CriarPerfilForm({ className = '' }) {
                     />
                     <textarea
                         id="descricao_texto"
-                        className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500"
+                        className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100"
                         rows={4}
                         value={data.descricao_texto}
                         onChange={(e) =>
@@ -88,7 +88,7 @@ export default function CriarPerfilForm({ className = '' }) {
                             )
                         }
                     />
-                    <p className="mt-1 text-xs text-gray-500">
+                    <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
                         Mais alto = menos alertas, mas mais relevantes. Mais
                         baixo = mais alertas, com mais falsos positivos.
                     </p>
