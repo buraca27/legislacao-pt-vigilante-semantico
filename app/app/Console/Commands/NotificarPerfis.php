@@ -84,15 +84,23 @@ class NotificarPerfis extends Command
                     continue;
                 }
 
-                try {
-                    $mailer->enviar($notificacao);
-                } catch (Throwable $e) {
-                    // F6: falha de envio fica registada, não trava o job —
-                    // a notificação já está gravada, não se perde o match.
-                    Log::error('legislacao:notificar-perfis - falha ao enviar email', [
-                        'notificacao_id' => $notificacao->id,
-                        'erro' => $e->getMessage(),
-                    ]);
+                // Preferência "resumo diário" (extra, fora do F1-F9): quem
+                // escolheu isto não recebe este email imediato — recebe,
+                // em vez disso, um único resumo mais tarde (ver
+                // App\Console\Commands\EnviarResumoDiario). A notificação
+                // já está gravada de qualquer forma; só o canal de envio
+                // imediato é que é saltado.
+                if ($perfil->user->frequencia_notificacao === 'imediata') {
+                    try {
+                        $mailer->enviar($notificacao);
+                    } catch (Throwable $e) {
+                        // F6: falha de envio fica registada, não trava o job —
+                        // a notificação já está gravada, não se perde o match.
+                        Log::error('legislacao:notificar-perfis - falha ao enviar email', [
+                            'notificacao_id' => $notificacao->id,
+                            'erro' => $e->getMessage(),
+                        ]);
+                    }
                 }
 
                 try {

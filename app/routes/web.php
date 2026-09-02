@@ -6,6 +6,7 @@ use App\Http\Controllers\FavoritoController;
 use App\Http\Controllers\LegislacaoController;
 use App\Http\Controllers\MetricasController;
 use App\Http\Controllers\PerfilInteresseController;
+use App\Http\Controllers\PreferenciasNotificacaoController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\PushSubscriptionController;
 use App\Models\Publicacao;
@@ -29,6 +30,7 @@ Route::middleware('auth')->group(function () {
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
     Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
+    Route::patch('/profile/preferencias-notificacao', [PreferenciasNotificacaoController::class, 'update'])->name('preferencias-notificacao.update');
 
     Route::resource('perfis-interesse', PerfilInteresseController::class)
         ->parameters(['perfis-interesse' => 'perfilInteresse'])

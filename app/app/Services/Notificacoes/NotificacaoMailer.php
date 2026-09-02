@@ -3,7 +3,10 @@
 namespace App\Services\Notificacoes;
 
 use App\Mail\PublicacaoRelevanteMail;
+use App\Mail\ResumoDiarioMail;
 use App\Models\NotificacaoEnviada;
+use App\Models\User;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Mail;
 
 /**
@@ -19,5 +22,13 @@ class NotificacaoMailer
     {
         Mail::to($notificacao->perfilInteresse->user->email)
             ->send(new PublicacaoRelevanteMail($notificacao));
+    }
+
+    /**
+     * @param  Collection<int, NotificacaoEnviada>  $notificacoes
+     */
+    public function enviarResumo(User $user, Collection $notificacoes): void
+    {
+        Mail::to($user->email)->send(new ResumoDiarioMail($notificacoes));
     }
 }

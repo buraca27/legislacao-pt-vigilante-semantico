@@ -138,6 +138,23 @@ test('falha no envio de email é registada mas não trava o job nem perde a noti
     expect(NotificacaoEnviada::count())->toBe(1);
 });
 
+test('quem escolheu resumo diário não recebe o email imediato, mas a notificação continua a ser gravada', function () {
+    fakeOllama();
+    Mail::fake();
+
+    $user = User::factory()->create(['frequencia_notificacao' => 'diaria']);
+    PerfilInteresse::factory()->for($user)->create([
+        'embedding' => vetor(0),
+        'threshold_similaridade' => 0.5,
+    ]);
+    Publicacao::factory()->create(['embedding' => vetor(0), 'processado_em' => now()]);
+
+    Artisan::call('legislacao:notificar-perfis');
+
+    expect(NotificacaoEnviada::count())->toBe(1);
+    Mail::assertNotSent(PublicacaoRelevanteMail::class);
+});
+
 test('o template de email contém título, score e explicação (preview)', function () {
     $user = User::factory()->create(['email' => 'utilizador@example.com']);
     $perfil = PerfilInteresse::factory()->for($user)->create(['nome_perfil' => 'TVDE']);

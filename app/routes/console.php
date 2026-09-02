@@ -49,3 +49,10 @@ Schedule::command('legislacao:notificar-perfis', ['--janela-horas' => 3])
 Schedule::command('legislacao:fechar-metricas-do-dia')
     ->dailyAt('23:55')
     ->onOneServer();
+
+// Preferências de notificação (extra, fora do F1-F9) — resumo diário para
+// quem escolheu essa preferência. De manhã, depois de qualquer corrida
+// noturna do notificar-perfis ter tido oportunidade de gerar notificações.
+Schedule::command('legislacao:enviar-resumo-diario')
+    ->dailyAt('08:00')
+    ->onOneServer();

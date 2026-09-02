@@ -20,11 +20,13 @@ class NotificacaoEnviada extends Model
         'score_similaridade',
         'explicacao_gerada',
         'enviado_em',
+        'incluido_em_resumo_em',
     ];
 
     protected $casts = [
         'score_similaridade' => 'float',
         'enviado_em' => 'datetime',
+        'incluido_em_resumo_em' => 'datetime',
     ];
 
     public function perfilInteresse(): BelongsTo
